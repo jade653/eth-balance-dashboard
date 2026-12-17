@@ -180,6 +180,35 @@ test('체인 확인: 빈 DB → 기록 / 같은 체인 → ok / 다른 체인 �
   assert.deepEqual(await checkChain(rpcB, store), { status: 'mismatch', chainId: '7601', saved: '1' });
 });
 
+test('체인 확인: chainId 가 같아도 genesis 가 다르면 mismatch', { skip }, async () => {
+  await store.resetAll();
+  const withCall = (c) => Object.assign(c, {
+    async call(method, params) {
+      if (method === 'eth_chainId') return '0x1db1';
+      if (method === 'eth_blockNumber') return hex(30);
+      if (method === 'eth_getBlockByNumber') return (await this.batch([{ params }]))[0];
+      throw new Error(method);
+    },
+  });
+  const before = withCall(chain({ head: 30 }));
+  const after = withCall(chain({ head: 30, fork: 'z', forkFrom: 0 }));
+  assert.equal((await checkChain(before, store)).status, 'empty');
+  await syncAll(before, { retentionBlocks: 5 });
+  assert.equal((await checkChain(before, store)).status, 'ok');
+  assert.equal((await checkChain(after, store)).status, 'mismatch');
+
+  // genesis_hash 기록이 없던 DB 는 처음 한 번 적고, 그 뒤부터 비교한다
+  await pool.query("DELETE FROM meta WHERE key = 'genesis_hash'");
+  assert.equal((await checkChain(before, store)).status, 'ok');
+  assert.equal((await checkChain(after, store)).status, 'mismatch');
+});
+
+test('블록이 보관 수보다 적은 새 체인은 0번부터 쌓는다', { skip }, async () => {
+  await store.resetAll();
+  await syncAll(chain({ head: 7 }), { retentionBlocks: 100 });
+  assert.deepEqual(await store.coverage().then((c) => [c.fromBlock, c.toBlock]), ['0', '7']);
+});
+
 test('체인 확인: 기록이 없던 옛 데이터는 블록 해시로 판단한다', { skip }, async () => {
   // 003 이전에 쌓인 상황: 데이터는 있는데 chain_id 기록이 없다
   await pool.query('DELETE FROM meta');

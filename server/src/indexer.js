@@ -15,6 +15,9 @@ const hex = (n) => '0x' + n.toString(16);
  *   'ok'       같은 체인
  *   'mismatch' 다른 체인의 데이터가 들어 있음 → 그대로 두면 인덱서가 멈춘다
  *
+ * chainId 가 같아도 체인이 새로 시작됐을 수 있다 (노드 교체 + 상태 이전 등). 그래서 0번 블록의 해시도 비교한다.
+ * genesis_hash 기록이 없는 기존 DB 는 처음 한 번 지금 체인의 값을 적는다 (그 전에 바뀐 것은 알 수 없다).
+ *
  * chain_id 를 적어 두기 전(003 마이그레이션 이전)에 쌓인 데이터는 기록이 없다.
  * 그때는 DB 의 마지막 블록과 같은 번호의 블록을 RPC 에 물어 해시가 같은지로 판단한다.
  * (번호가 같아도 체인이 다르면 해시가 다르고, 새 체인에 그 번호가 아직 없으면 null 이다)
@@ -23,17 +26,27 @@ export async function checkChain(rpc, store) {
   const chainId = String(Number(BigInt(await rpc.call('eth_chainId'))));
   const latest = await store.latestBlock();
   const saved = await store.getMeta('chain_id');
+  const genesis = (await rpc.call('eth_getBlockByNumber', ['0x0', false]))?.hash ?? null;
+  if (!genesis) throw new Error('0번 블록을 받지 못해 체인을 확인할 수 없다');
 
   if (!latest) {
     await store.setMeta('chain_id', chainId);
+    await store.setMeta('genesis_hash', genesis);
     return { status: 'empty', chainId };
   }
   if (saved) {
-    return saved === chainId ? { status: 'ok', chainId } : { status: 'mismatch', chainId, saved };
+    if (saved !== chainId) return { status: 'mismatch', chainId, saved };
+    const savedGenesis = await store.getMeta('genesis_hash');
+    if (savedGenesis && savedGenesis !== genesis) {
+      return { status: 'mismatch', chainId, saved: `${saved}, genesis ${savedGenesis} → 지금 ${genesis}` };
+    }
+    if (!savedGenesis) await store.setMeta('genesis_hash', genesis);
+    return { status: 'ok', chainId };
   }
   const b = await rpc.call('eth_getBlockByNumber', [hex(BigInt(latest.number)), false]);
   if (b && b.hash === latest.hash) {
     await store.setMeta('chain_id', chainId);
+    await store.setMeta('genesis_hash', genesis);
     return { status: 'ok', chainId };
   }
   return { status: 'mismatch', chainId, saved: '(기록 없음 — 블록 해시가 다름)' };
@@ -66,7 +79,9 @@ export async function measureBlockTime(rpc, sample = 1000) {
 export async function syncOnce(rpc, store, { retentionBlocks, batchSize = 5, log = () => {} }) {
   const head = BigInt(await rpc.call('eth_blockNumber'));
   // 보관 범위의 시작. 이보다 오래된 블록은 받을 필요가 없다.
-  const floor = head - BigInt(retentionBlocks) + 1n;
+  // 블록이 보관 수보다 적은 새 체인에서는 음수가 되므로 0 에서 멈춘다.
+  const start = head - BigInt(retentionBlocks) + 1n;
+  const floor = start > 0n ? start : 0n;
 
   let last = await store.latestBlock();
   let next = last ? BigInt(last.number) + 1n : floor;

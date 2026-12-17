@@ -186,12 +186,13 @@ async function main() {
           log(`!! DB 의 데이터가 지금 RPC 의 체인(chainId ${chain.chainId})과 다르다 (DB: ${chain.saved}).`);
           log('!! 그대로 두면 인덱서가 멈춘 것처럼 보인다. 체인을 바꾼 게 맞다면 둘 중 하나:');
           log('!!   1) .env 에 RESET_ON_CHAIN_CHANGE=1 을 넣고 다시 띄운다 (DB 를 비우고 새로 쌓음)');
+          log('!!      주의: 토큰 홀더 잔액까지 지운다. 상태만 옮겨 온 새 체인에는 옛 Transfer 기록이 없어 다시 만들 수 없다');
           log('!!   2) RPC_HTTP_URL 을 원래 체인으로 되돌린다');
           process.exit(1);
         }
         log(`체인이 바뀌었다 (DB: ${chain.saved} → RPC: ${chain.chainId}). RESET_ON_CHAIN_CHANGE=1 이므로 DB 를 비운다.`);
         await store.resetAll();
-        await store.setMeta('chain_id', chain.chainId);
+        await checkChain(rpc, store); // 빈 DB → 새 체인의 chain_id·genesis_hash 를 적는다
       } else {
         log(`chainId ${chain.chainId} (${chain.status === 'empty' ? '빈 DB — 새로 시작' : 'DB 와 일치'})`);
       }
@@ -268,6 +269,12 @@ async function main() {
       }
 
       if (Date.now() - lastReport > 30_000) {
+        // 도는 중에 RPC 뒤의 체인이 바뀌는 경우. 끝내면 다시 뜨면서 시작할 때의 확인이 처리한다.
+        const chain = await checkChain(rpc, store);
+        if (chain.status === 'mismatch') {
+          log(`!! 도는 중에 체인이 바뀌었다 (chainId ${chain.chainId}, DB: ${chain.saved}). worker 를 끝낸다`);
+          process.exit(1);
+        }
         const latest = await store.latestBlock();
         const lag = latest ? r.head - BigInt(latest.number) : null;
         log(`progress: +${total} blocks in 30s, latest ${latest?.number ?? '-'}, head ${r.head}, lag ${lag ?? '-'}`);
