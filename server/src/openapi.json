@@ -284,9 +284,10 @@
         "operationId": "getTx",
         "summary": "트랜잭션 상세 (이벤트 로그·토큰 전송 포함)",
         "x-source": [
-          "rpc"
+          "rpc",
+          "db"
         ],
-        "description": "노드에 직접 묻기 때문에 보관 기간과 상관없이 조회됩니다. 토큰 송금 tx의 to는 토큰 컨트랙트이고, 실제로 토큰을 받은 주소는 tokenTransfers에 있습니다. tokenTransfers는 receipt의 Transfer 이벤트 로그에서 뽑으므로 실패한 tx는 비어 있습니다. 아직 블록에 들어가지 않은 tx는 status가 pending이고 PendingTx 모양으로 옵니다.",
+        "description": "노드에 직접 묻기 때문에 보관 기간과 상관없이 조회됩니다. 토큰 송금 tx의 to는 토큰 컨트랙트이고, 실제로 토큰을 받은 주소는 tokenTransfers에 있습니다. tokenTransfers는 receipt의 Transfer 이벤트 로그에서 뽑으므로 실패한 tx는 비어 있습니다. 아직 블록에 들어가지 않은 tx는 status가 pending이고 PendingTx 모양으로 옵니다. 노드에 없지만 저장된 토큰 전송이 있으면 status가 archived이고 ArchivedTx 모양으로 옵니다.",
         "parameters": [
           {
             "name": "hash",
@@ -312,6 +313,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/PendingTx"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ArchivedTx"
                     }
                   ]
                 },
@@ -767,9 +771,10 @@
         "operationId": "getBlock",
         "summary": "블록 상세와 포함된 tx 해시 목록",
         "x-source": [
-          "rpc"
+          "rpc",
+          "db"
         ],
-        "description": "tx 본문은 주지 않고 해시 목록만 줍니다. Mustsem은 PoA 체인이라 miner가 0x000…0이고, 실제 블록 서명자는 블록 헤더의 서명에 있습니다.",
+        "description": "tx 본문은 주지 않고 해시 목록만 줍니다. Mustsem은 PoA 체인이라 miner가 0x000…0이고, 실제 블록 서명자는 블록 헤더의 서명에 있습니다. 노드에 없지만 저장된 토큰 전송이 있으면 status가 archived이고 ArchivedBlock 모양으로 옵니다.",
         "parameters": [
           {
             "name": "id",
@@ -789,7 +794,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Block"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Block"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ArchivedBlock"
+                    }
+                  ]
                 },
                 "example": {
                   "number": "14157394",
@@ -3309,6 +3321,67 @@
           },
           "count": {
             "type": "integer"
+          }
+        }
+      },
+      "ArchivedTx": {
+        "type": "object",
+        "description": "노드에는 없고 DB에 토큰 전송만 남은 tx (노드 교체 전 체인의 기록)",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "archived"
+            ]
+          },
+          "hash": {
+            "type": "string"
+          },
+          "blockNumber": {
+            "type": "string",
+            "format": "decimal"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "method": {
+            "type": "string",
+            "nullable": true
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenTransferRow"
+            }
+          }
+        }
+      },
+      "ArchivedBlock": {
+        "type": "object",
+        "description": "노드에는 없고 DB에 토큰 전송만 남은 블록 (노드 교체 전 체인의 기록)",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "archived"
+            ]
+          },
+          "number": {
+            "type": "string",
+            "format": "decimal"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenTransferRow"
+            }
           }
         }
       }

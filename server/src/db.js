@@ -492,25 +492,27 @@ export function createStore(pool) {
       const last = items.at(-1);
       return {
         items: items.map((r) => {
-          const item = {
-            token: r.token,
-            tokenName: r.name,
-            tokenSymbol: r.symbol,
-            tokenDecimals: r.decimals,
-            txHash: r.tx_hash,
-            blockNumber: r.block_number,
-            logIndex: r.log_index,
-            timestamp: iso(r.ts),
-            from: r.from_addr,
-            to: r.to_addr,
-            amount: r.amount,
-            method: r.method,
-          };
+          const item = transferRow(r);
           if (h) item.direction = r.from_addr === h ? (r.to_addr === h ? 'self' : 'out') : 'in';
           return item;
         }),
         nextCursor: rows.length > limit ? `${last.block_number}-${last.log_index}` : null,
       };
+    },
+
+    /**
+     * tx 하나 또는 블록 하나의 저장된 토큰 전송. 노드에 없는 예전 기록을 보여줄 때만 쓴다 (app.js).
+     * tx_hash 색인은 없다 — 노드에 없는 tx 를 물을 때만 훑는다. 전송이 수백만 건이 되면 색인을 더할 것.
+     */
+    async archivedTransfers({ txHash, blockNumber }) {
+      const { rows } = await pool.query(
+        `SELECT x.*, k.name, k.symbol, k.decimals
+           FROM token_transfers x JOIN tokens k ON k.address = x.token
+          WHERE ${txHash ? 'x.tx_hash = $1' : 'x.block_number = $1'}
+          ORDER BY x.block_number, x.log_index LIMIT 100`,
+        [txHash ? txHash.toLowerCase() : String(blockNumber)],
+      );
+      return rows.map(transferRow);
     },
 
     /** 주소가 가진 (추적 중인) 토큰들. 주소 페이지의 "토큰 보유" */
@@ -527,6 +529,24 @@ export function createStore(pool) {
 }
 
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+
+/** token_transfers 행 (+ tokens 의 이름·심볼·소수점) → API 응답 모양 */
+function transferRow(r) {
+  return {
+    token: r.token,
+    tokenName: r.name,
+    tokenSymbol: r.symbol,
+    tokenDecimals: r.decimals,
+    txHash: r.tx_hash,
+    blockNumber: r.block_number,
+    logIndex: r.log_index,
+    timestamp: iso(r.ts),
+    from: r.from_addr,
+    to: r.to_addr,
+    amount: r.amount,
+    method: r.method,
+  };
+}
 
 const TOKEN_COLS = 'address, name, symbol, decimals, start_block, synced_block, holder_count, transfer_count, updated_at';
 

@@ -559,8 +559,36 @@ function valueCell(type, v) {
   return h('span', { class: /^(bytes|string)/.test(type) ? 'mono' : null }, v);
 }
 
+const archivedTime = (x) => (x.timestamp
+  ? h('span', { class: 'ts' }, icon(ICON.clock), age(x.timestamp), h('span', { class: 'chip', title: localTime(x.timestamp) }, formatUtc(x.timestamp)))
+  : undefined);
+
+/** 노드에는 없고 DB 에 토큰 전송만 남은 tx·블록 (노드를 새 체인으로 바꾸기 전의 기록) */
+function archivedView(title, sub, rows, transfers) {
+  return {
+    nodes: [page(
+      pageTitle(title, sub),
+      card(null, h('div', { class: 'card-body' }, overview([
+        ['상태', '지금 노드에는 없는 기록', h('span', {}, h('span', { class: 'badge neutral' }, '이전 체인 기록'),
+          h('span', { class: 'muted' }, ' 체인 노드를 교체하기 전의 기록입니다. 탐색기에 저장된 토큰 전송만 볼 수 있고, 수수료·로그 같은 나머지 정보는 없습니다.'))],
+        ...rows,
+      ]))),
+      h('div', { style: 'height:1rem' }),
+      card(`ERC-20 토큰 전송 ${transfers.length}건`, h('div', { class: 'card-body' }, tokenTransferTable(transfers, { showToken: true }))),
+    )],
+  };
+}
+
 async function txView(hash, tab = 'overview') {
   const [t, health] = await Promise.all([api(`/txs/${hash}`), api('/health').catch(() => null)]);
+  if (t.status === 'archived') {
+    return archivedView('트랜잭션 상세', null, [
+      ['트랜잭션 해시', '이 트랜잭션의 고유 식별자', h('span', {}, h('span', { class: 'mono' }, t.hash), copyBtn(t.hash))],
+      ['블록', '이전 체인에서의 블록 번호', blockLink(t.blockNumber)],
+      ['타임스탬프', '블록이 만들어진 시각', archivedTime(t)],
+      ['Method', '호출한 함수', t.method ? h('span', { class: 'method', title: t.method }, methodLabel(t.method)) : undefined],
+    ], t.transfers);
+  }
   const base = `#/tx/${hash}`;
   const tabs = tabBar([
     ['overview', '개요', base],
@@ -979,6 +1007,12 @@ async function tokensView() {
 
 async function blockView(id) {
   const b = await api(`/blocks/${id}`);
+  if (b.status === 'archived') {
+    return archivedView('블록', h('span', { class: 'sub' }, `#${formatInteger(b.number)}`), [
+      ['블록 높이', '이전 체인에서의 블록 번호', h('strong', {}, formatInteger(b.number))],
+      ['시각', '블록이 만들어진 시각', archivedTime(b)],
+    ], b.transfers);
+  }
   const n = BigInt(b.number);
   const arrows = h('span', { class: 'nav-arrows' },
     n > 0n ? h('a', { href: `#/block/${n - 1n}`, title: '이전 블록', 'aria-label': '이전 블록' }, icon(ICON.left)) : null,

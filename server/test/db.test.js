@@ -392,3 +392,20 @@ test('체인을 바꾸면 토큰 데이터도 같이 지운다', { skip }, async
   await store.resetAll();
   assert.deepEqual(await store.listTokens(), []);
 });
+
+test('archivedTransfers: tx 해시·블록 번호로 저장된 토큰 전송을 찾는다', { skip }, async () => {
+  await store.resetAll();
+  const token = '0x' + 'ee'.repeat(20);
+  const hash = h32('ab', 1);
+  await store.upsertToken({ address: token, name: 'Old', symbol: 'OLD', decimals: 0, startBlock: '900' });
+  const row = (logIndex, amount) => ({ blockNumber: '900', logIndex, txHash: hash, txIndex: 0, from: A, to: B, amount, timestamp: null, method: '0xa9059cbb' });
+  await store.applyTokenTransfers(token, [row(0, '0'), row(1, '0')], '900');
+
+  for (const q of [{ txHash: hash }, { txHash: '0x' + hash.slice(2).toUpperCase() }, { blockNumber: '900' }]) {
+    const items = await store.archivedTransfers(q);
+    assert.deepEqual(items.map((x) => [x.txHash, x.blockNumber, x.logIndex, x.tokenSymbol]), [[hash, '900', 0, 'OLD'], [hash, '900', 1, 'OLD']]);
+  }
+  assert.deepEqual(await store.archivedTransfers({ txHash: h32('ab', 2) }), []);
+  assert.deepEqual(await store.archivedTransfers({ blockNumber: '901' }), []);
+  await store.resetAll();
+});

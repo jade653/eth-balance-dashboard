@@ -135,17 +135,19 @@ export const routes = [
   {
     method: 'GET',
     path: /^\/api\/v1\/txs\/([^/]+)$/,
-    handle: ({ rpc }, [hash]) => {
+    handle: ({ rpc, store }, [hash]) => {
       if (!isTxHash(hash)) return [400, { error: 'invalid_tx_hash' }];
-      return found(getTx(rpc, hash));
+      return foundOrArchived(getTx(rpc, hash), store, { txHash: hash }, ([t]) => (
+        { hash, blockNumber: t.blockNumber, timestamp: t.timestamp, method: t.method }));
     },
   },
   {
     method: 'GET',
     path: /^\/api\/v1\/blocks\/([^/]+)$/,
-    handle: ({ rpc }, [id]) => {
+    handle: ({ rpc, store }, [id]) => {
       if (!isBlockId(id)) return [400, { error: 'invalid_block_id' }];
-      return found(getBlock(rpc, id));
+      if (id === 'latest') return found(getBlock(rpc, id));
+      return foundOrArchived(getBlock(rpc, id), store, { blockNumber: id }, ([t]) => ({ number: id, timestamp: t.timestamp }));
     },
   },
   {
@@ -362,6 +364,19 @@ async function traced(promise) {
 async function found(promise) {
   const data = await promise;
   return data === null ? [404, { error: 'not_found' }] : [200, data];
+}
+
+/**
+ * 노드에 없으면 DB 에 남은 토큰 전송을 찾는다. 있으면 200 { status: 'archived', …, transfers }, 거기도 없으면 404.
+ *
+ * 노드를 "상태만 옮긴 새 체인"으로 바꾸면 예전 tx·블록은 노드에서 사라진다. 그래도 토큰 전송 목록에는
+ * 예전 기록이 남아 있으므로, 거기서 눌러 들어온 tx·블록은 저장해 둔 만큼 보여준다.
+ */
+async function foundOrArchived(promise, store, query, describe) {
+  const res = await found(promise);
+  if (res[0] !== 404) return res;
+  const transfers = await store.archivedTransfers(query);
+  return transfers.length ? [200, { status: 'archived', ...describe(transfers), transfers }] : res;
 }
 
 async function health(rpc, store) {

@@ -45,6 +45,7 @@ const fakeStore = {
   tokenHolderSummary: (...a) => store.tokenHolderSummary(...a),
   tokenBalanceOf: (...a) => store.tokenBalanceOf(...a),
   listTokenTransfers: (...a) => store.listTokenTransfers(...a),
+  archivedTransfers: (...a) => (store.archivedTransfers ?? (async () => []))(...a),
   addressTokenBalances: (...a) => store.addressTokenBalances(...a),
 };
 
@@ -392,6 +393,26 @@ test('GET /blocks/{number} 는 10진수를 16진수로 바꿔 노드에 묻는�
 test('GET /blocks/latest', async () => {
   node = { eth_getBlockByNumber: (tag) => (tag === 'latest' ? block : null) };
   assert.equal((await get('/api/v1/blocks/latest')).status, 200);
+});
+
+test('노드에 없지만 DB 에 토큰 전송이 남은 tx·블록 → 200 archived (노드 교체 전 기록)', async () => {
+  const row = { token: TO, txHash: TX, blockNumber: '15593418', logIndex: 0, timestamp: '2026-12-14T06:46:34.000Z', from: ADDR, to: TO, amount: '5000', method: '0xa9059cbb' };
+  const asked = [];
+  node = { eth_getTransactionByHash: () => null, eth_getTransactionReceipt: () => null, eth_getBlockByNumber: () => null };
+  store.archivedTransfers = async (q) => { asked.push(q); return [row]; };
+
+  const tx = await get(`/api/v1/txs/${TX}`);
+  assert.equal(tx.status, 200);
+  assert.deepEqual(await tx.json(), { status: 'archived', hash: TX, blockNumber: '15593418', timestamp: row.timestamp, method: '0xa9059cbb', transfers: [row] });
+
+  const block = await get('/api/v1/blocks/15593418');
+  assert.equal(block.status, 200);
+  assert.deepEqual(await block.json(), { status: 'archived', number: '15593418', timestamp: row.timestamp, transfers: [row] });
+  assert.deepEqual(asked, [{ txHash: TX }, { blockNumber: '15593418' }]);
+
+  // DB 에 못 닿으면 "없다"고 단정하지 않는다
+  store.archivedTransfers = async () => { throw new Error('ECONNREFUSED'); };
+  assert.equal((await get(`/api/v1/txs/${TX}`)).status, 503);
 });
 
 test('블록 id 검증: 아직 없는 번호 404, 형식 오류 400', async () => {
