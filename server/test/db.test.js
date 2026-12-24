@@ -126,7 +126,7 @@ test('홈 화면용: 최신 블록·최신 tx·블록 안 tx·통계, 새 칸(mi
     ],
   }), { retentionBlocks: 5 });
 
-  const blocks = await store.latestBlocks(2);
+  const { items: blocks } = await store.listBlocks({ limit: 2 });
   assert.deepEqual(blocks.map((b) => b.number), ['50', '49']);
   assert.equal(blocks[0].miner, '0x' + 'cc'.repeat(20)); // 소문자로 저장
   assert.equal(blocks[0].gasUsed, '63000');
@@ -144,6 +144,25 @@ test('홈 화면용: 최신 블록·최신 tx·블록 안 tx·통계, 새 칸(mi
 
   // 테스트 블록 시각은 2023년이라 "최근 24시간" 통계는 0, 평균 블록 시간은 12초
   assert.deepEqual(await store.stats(), { txs24h: '0', blocks24h: '0', avgBlockTimeSec: 12 });
+});
+
+test('블록 목록: nextCursor 를 따라가면 보관 중인 블록이 빠짐없이, 겹치지 않고 나온다', { skip }, async () => {
+  await pool.query('TRUNCATE blocks CASCADE');
+  await syncAll(chain({ head: 50, txsOf: () => [] }), { retentionBlocks: 5 });
+  const stored = (await pool.query('SELECT number FROM blocks ORDER BY number DESC')).rows.map((r) => r.number);
+  assert.ok(stored.length > 2);
+
+  const all = [];
+  let before;
+  do {
+    const p = await store.listBlocks({ limit: 2, before });
+    all.push(...p.items.map((b) => b.number));
+    before = p.nextCursor;
+  } while (before);
+  assert.deepEqual(all, stored);
+
+  assert.equal((await store.listBlocks({ limit: stored.length })).nextCursor, null); // 딱 맞게 끝나면 다음 없음
+  assert.deepEqual(await store.listBlocks({ limit: 5, before: 1 }), { items: [], nextCursor: null });
 });
 
 test('블록 번호로 tx 를 찾을 때 색인(txs_block)을 쓴다 — 롤링 삭제가 전체를 훑지 않는다', { skip }, async () => {
