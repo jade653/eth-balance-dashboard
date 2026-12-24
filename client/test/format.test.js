@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatInteger, weiToEth, formatUnits, shortHex, routeForQuery } from '../public/js/format.js';
+import { formatInteger, weiToEth, formatUnits, shortHex, routeForQuery, blockPager } from '../public/js/format.js';
 
 test('routeForQuery: 입력 모양으로 화면을 고른다', () => {
   const tx = '0x' + 'ab'.repeat(32);
@@ -87,4 +87,24 @@ test('formatUnits: 토큰마다 다른 decimals', () => {
   assert.equal(formatUnits('123456789', 8, 8), '1.23456789');   // WBTC
   assert.equal(formatUnits('1000', 0), '1,000');                // 소수점 없는 토큰
   assert.equal(formatUnits('1234567000000000000000', 18), '1,234.567');
+});
+
+const coverage = { fromBlock: '1000', toBlock: '1100' };
+
+test('blockPager: 최신 페이지에서는 앞으로 갈 곳이 없다', () => {
+  assert.deepEqual(blockPager({ cursor: undefined, nextCursor: '1076', coverage, limit: 25 }),
+    { newest: null, newer: null, older: '#/blocks?cursor=1076', oldest: '#/blocks?cursor=1025' });
+  assert.equal(blockPager({ cursor: '9999', nextCursor: '1076', coverage, limit: 25 }).newest, null);
+});
+
+test('blockPager: 가운데 페이지는 네 방향 모두 갈 수 있다', () => {
+  assert.deepEqual(blockPager({ cursor: '1051', nextCursor: '1026', coverage, limit: 25 }),
+    { newest: '#/blocks', newer: '#/blocks?cursor=1076', older: '#/blocks?cursor=1026', oldest: '#/blocks?cursor=1025' });
+});
+
+test('blockPager: 최신에 닿으면 cursor 없는 주소로, 마지막 페이지나 빈 DB 에서는 뒤로 갈 곳이 없다', () => {
+  assert.equal(blockPager({ cursor: '1076', nextCursor: '1051', coverage, limit: 25 }).newer, '#/blocks');
+  const last = blockPager({ cursor: '1025', nextCursor: null, coverage, limit: 25 });
+  assert.deepEqual([last.older, last.oldest], [null, null]);
+  assert.deepEqual(blockPager({ nextCursor: null, coverage: null, limit: 25 }), { newest: null, newer: null, older: null, oldest: null });
 });

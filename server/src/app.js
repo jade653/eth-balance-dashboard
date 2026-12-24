@@ -12,7 +12,7 @@
  *   - /v1 : 응답 모양을 깨는 변경이 필요해지면 /v2 를 새로 열고 v1 은 남겨 둔다.
  */
 import { getTx, getBlock, getAddress, getTrace, getStateDiff, getTokenInfo, contractsAmong, isUnsupported } from './explorer.js';
-import { isTxHash, isBlockId, isAddress, parseLimit, parseCursor, parseIndexCursor, parsePage } from './validate.js';
+import { isTxHash, isBlockId, isAddress, parseLimit, parseCursor, parseIndexCursor, parseBlockCursor, parsePage } from './validate.js';
 import { readFileSync } from 'node:fs';
 
 /**
@@ -96,13 +96,17 @@ export const routes = [
     },
   },
   {
-    // 최신 블록 목록 (DB). 컬렉션 자원: /blocks  ↔  단건 자원: /blocks/{number}
+    // 블록 목록 (DB, 최신순). 컬렉션 자원: /blocks  ↔  단건 자원: /blocks/{number}
+    // 페이지: ?limit=25&cursor=<응답의 nextCursor>
     method: 'GET',
     path: /^\/api\/v1\/blocks$/,
     handle: async ({ store }, _, query) => {
       const limit = parseLimit(query.get('limit'), 10, 25);
       if (limit === null) return [400, { error: 'invalid_limit' }];
-      return [200, { items: await store.latestBlocks(limit) }];
+      const cursor = query.has('cursor') ? parseBlockCursor(query.get('cursor')) : undefined;
+      if (cursor === null) return [400, { error: 'invalid_cursor' }];
+      const [page, coverage] = await Promise.all([store.listBlocks({ limit, before: cursor }), store.coverage()]);
+      return [200, { ...page, coverage }];
     },
   },
   {

@@ -283,6 +283,7 @@ td.num, th.num { text-align: right; }
 .pager { display: flex; gap: .4rem; }
 .pager button { font: inherit; font-size: .8rem; padding: .3rem .7rem; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card); color: var(--link); cursor: pointer; }
 .pager button:disabled { color: var(--muted); cursor: default; opacity: .6; }
+.pager-bottom { justify-content: flex-end; }
 .empty { padding: 2rem 0; text-align: center; color: var(--muted); }
 .loading { padding: 3rem 0; text-align: center; color: var(--muted); }
 

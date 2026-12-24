@@ -683,10 +683,11 @@
           "블록"
         ],
         "operationId": "listLatestBlocks",
-        "summary": "최신 블록 목록",
+        "summary": "블록 목록",
         "x-source": [
           "db"
         ],
+        "description": "최신순으로 줍니다. DB에 보관 중인 블록만 나오며, coverage로 지금 DB에 있는 범위를 알려 줍니다.",
         "parameters": [
           {
             "name": "limit",
@@ -698,6 +699,16 @@
               "minimum": 1,
               "maximum": 25,
               "default": 10
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 이 번호보다 작은 블록부터 줍니다",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9]\\d{0,14}$"
             }
           }
         ],
@@ -721,13 +732,20 @@
                       "gasLimit": "30000000",
                       "baseFeePerGasWei": "7"
                     }
-                  ]
+                  ],
+                  "nextCursor": "14198927",
+                  "coverage": {
+                    "fromBlock": "14195402",
+                    "toBlock": "14198927",
+                    "fromTime": "2026-11-11T22:02:52.000Z",
+                    "toTime": "2026-11-12T00:00:22.000Z"
+                  }
                 }
               }
             }
           },
           "400": {
-            "description": "limit 형식이 틀림",
+            "description": "limit 또는 cursor 형식이 틀림",
             "content": {
               "application/json": {
                 "schema": {
@@ -737,6 +755,11 @@
                   "invalid_limit": {
                     "value": {
                       "error": "invalid_limit"
+                    }
+                  },
+                  "invalid_cursor": {
+                    "value": {
+                      "error": "invalid_cursor"
                     }
                   }
                 }
@@ -2815,6 +2838,14 @@
             "items": {
               "$ref": "#/components/schemas/BlockSummary"
             }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true,
+            "description": "다음 페이지 cursor. 끝이면 null"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/Coverage"
           }
         }
       },
