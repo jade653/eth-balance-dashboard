@@ -1,7 +1,15 @@
-# ETH Explorer (리팩토링 실습)
+# ETH Explorer
 
-`legacy/` 의 ETH 잔액 대시보드를 **client-server 분리 · REST API · Docker/nginx 다중 처리 ·
-GitHub CI/CD** 를 갖춘 작은 이더리움 explorer 로 다시 짜는 실습 저장소다.
+이더리움 계열 체인의 블록·트랜잭션·주소·토큰을 보는 블록 탐색기다. MST 체인(chainId 7601)에서 쓰고 있다:
+https://mustsem-explorer.mustree.kr
+
+- **블록**: 최신 블록부터 0번까지. 노드를 바꾸기 전 [옛 체인(geth)의 블록](#옛-체인-조회-선택)까지 이어서 볼 수 있다 (선택)
+- **트랜잭션**: 수수료·로그·토큰 전송·내부 트랜잭션·상태 변화
+- **주소**: 잔액, 보유 토큰, 최근 24시간의 tx 목록
+- **토큰(ERC-20)**: 자동 인식, 홀더 순위와 분포, 전체 전송 기록
+
+`legacy/` 의 ETH 잔액 대시보드를 client-server 분리 · REST API · Docker/nginx 다중 처리 · CI/CD 를 갖추어 다시 짠 것이다.
+(`legacy/` 폴더는 그 예전 대시보드이고, 아래의 "옛 체인(legacy) 조회"와는 관계가 없다.)
 
 ## 구조
 
@@ -10,15 +18,18 @@ GitHub CI/CD** 를 갖춘 작은 이더리움 explorer 로 다시 짜는 실습 
 ├── server/                 api + worker (Node 24, 의존성: pg)
 │   ├── src/
 │   │   ├── index.js        api 진입점: 환경변수 읽고 포트 연다 (조립만)
-│   │   ├── worker.js       worker 진입점: 블록을 따라가며 DB 에 쌓는다 (1개만 띄운다)
+│   │   ├── worker.js       worker 진입점: 블록을 따라가며 DB 에 쌓는다 (1개만 띄운다). 옛 체인의 tx 목록도 넣는다
 │   │   ├── indexer.js      인덱서 한 바퀴 (리오그 되감기 포함)
 │   │   ├── tokens.js       토큰 홀더 인덱서: 추적 토큰의 Transfer 를 배포 블록부터 모아 잔액을 만든다
 │   │   ├── db.js           Postgres: 연결 풀, 마이그레이션, 쿼리
 │   │   ├── migrations/     스키마 변경 이력 (001_init.sql …)
 │   │   ├── app.js          HTTP 층: URL·메서드·상태코드 (rpc 를 주입받아 테스트 가능)
 │   │   ├── explorer.js     업무 층: tx·블록·주소를 보여주려면 노드에 무엇을 묻나
+│   │   ├── blocklist.js    블록 목록 한 페이지: DB → 지금 노드 → 옛 체인 노드 순으로 잇는다
+│   │   ├── legacy.js       옛 체인(geth · Clique) 조회. 그 노드가 꺼져도 나머지에 영향이 없게 한다
+│   │   ├── openapi.json    API 명세 (/api/docs 화면의 원본)
 │   │   ├── rpc.js          JSON-RPC 클라이언트 (legacy 에서 이식, 페일오버·배치)
-│   │   └── validate.js     입력 검증 (주소, tx 해시)
+│   │   └── validate.js     입력 검증 (주소, tx 해시, 커서)
 │   ├── test/
 │   └── Dockerfile          api 이미지 (node:24-alpine)
 ├── client/                 정적 프론트엔드 (빌드 없음)
@@ -32,9 +43,10 @@ GitHub CI/CD** 를 갖춘 작은 이더리움 explorer 로 다시 짜는 실습 
 │   ├── scripts/dev.js      개발용 서버: 정적 파일 + /api 프록시 (nginx 없이 개발할 때)
 │   ├── test/
 │   └── Dockerfile          web 이미지 (nginx + public/)
-├── legacy/                 기존 잔액 대시보드. 새 버전이 대체할 때까지 그대로 둔다
-├── compose.yaml            전체 구성: web(nginx) 1 + api 3 + worker 1 + db(Postgres) 1
+├── legacy/                 예전 잔액 대시보드 (옛 체인 조회와 관계없음)
+├── compose.yaml            전체 구성: web(nginx) 1 + api 3 + worker 1 + db(Postgres) 1 (+ 선택: legacy-geth 1)
 ├── scripts/smoke.sh        띄운 서비스를 바깥에서 점검 (CI·배포 스크립트도 사용)
+├── scripts/changed-images.sh  지난 배포 이후 바뀐 이미지(web / api)만 고른다 (CI 가 사용)
 ├── deploy/                 서버 배포: update.sh (cron), compose.prod.yaml, 설정 안내
 ├── .github/workflows/ci.yml
 └── .nvmrc                  Node 버전 (로컬 nvm 과 CI 가 같이 본다)
@@ -45,9 +57,10 @@ GitHub CI/CD** 를 갖춘 작은 이더리움 explorer 로 다시 짜는 실습 
 ```
 [브라우저] ──:8080──▶ [web: nginx] ─┬─▶ 정적 파일
                                     └─▶ /api/* → [api × 3] ──┬──▶ 이더리움 RPC  (tx·블록·주소 조회)
-                                                              └──▶ [db: Postgres] (주소별 tx 목록, 읽기)
-                                                                         ▲
-                                     [worker × 1] ── 블록 받아 쌓기 ─────┘ (쓰기)
+                                                              ├──▶ [db: Postgres] (목록·토큰, 읽기)
+                                                              │          ▲
+                                                              │   [worker × 1] ── 블록 받아 쌓기 (쓰기)
+                                                              └──▶ [legacy-geth] (옛 체인의 블록. 선택)
 ```
 
 ```bash
@@ -75,7 +88,7 @@ docker compose down                    # DB 데이터는 볼륨에 남는다 (-v
 | `LEGACY_USER` | `1000:1000` | 데이터 폴더 주인의 `uid:gid` |
 | `RETENTION_HOURS` | `24` | 인덱서 보관 기간. 메인넷 실측 약 0.9~1.2GB/일 (tx 당 약 580바이트, 색인 포함) |
 | `TOKEN_DISCOVERY` | `auto` | 토큰 자동 인식. `auto` = 공개 체인(이더리움 메인넷·테스트넷, 주요 L2)이 아니면 켠다 / `on` / `off` |
-| `TOKEN_DISCOVERY_FROM` | `0` | 자동 인식을 이 블록부터 훑는다 (처음 한 번만. 그 뒤로는 DB 에 적힌 곳부터 이어서) |
+| `TOKEN_DISCOVERY_FROM` | `0` | 자동 인식을 이 블록부터 훑는다 (처음 한 번만. 그 뒤로는 DB 에 적힌 곳부터 이어서). `compose.yaml` 이 넘겨주지 않으므로 Docker 없이 worker 를 띄울 때만 적용된다 |
 | `TOKEN_DISCOVERY_MAX` | `100` | 추적할 토큰 수 상한. 닿으면 더 찾지 않는다 (올리고 다시 띄우면 멈춘 곳부터 이어서) |
 | `TOKENS` | (없음) | 자동 인식과 별개로 꼭 추적할 ERC-20. `0x토큰주소@배포블록` 을 쉼표로 여러 개. `@배포블록` 을 빼면 찾아서 쓴다(아카이브 노드 필요, 못 찾으면 0 부터). 공개 체인에서는 이걸로 적는다 |
 | `TOKEN_CONFIRMATIONS` | `5` | 토큰 전송은 최신 블록에서 이만큼 뒤까지만 모은다 (리오그 대비) |
@@ -125,16 +138,17 @@ cd server && TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | GET | `/api/v1/health` | 서버·RPC 상태 + 인덱서 범위·지연 |
+| GET | `/api/v1/chain` | 화면에 쓸 체인 이름·단위 + 옛 체인의 마지막 블록 (`legacy`. 조회를 안 켰으면 null) |
 | GET | `/api/v1/stats` | 홈 통계: 24시간 tx 수, 평균 블록 시간 (DB) |
 | GET | `/api/v1/blocks?limit=&cursor=` | 블록 목록 (최신순, 최대 25). 최근 24시간은 DB, 그 전은 노드에서 0번까지, 이어서 옛 체인. `nextCursor` 로 다음 페이지. `coverage` = DB 에 있는 범위 |
 | GET | `/api/v1/legacy/blocks/{number}` | 옛 체인의 블록 상세. 번호가 지금 체인과 겹쳐서 경로를 나눈다. tx 는 `/txs/{hash}` 하나로 찾는다 |
 | GET | `/api/v1/legacy/blocks/{number}/txs?limit=&cursor=` | 옛 체인 블록 안의 tx 목록 (DB) |
 | GET | `/api/v1/txs?limit=` | 최신 tx 목록 (DB, 최대 25) |
 | GET | `/api/v1/blocks/{number}/txs?limit=&cursor=` | 블록 안의 tx 목록 (DB) |
-| GET | `/api/v1/txs/{hash}` | tx 상세: 성공/실패, 보낸·받는 주소, 금액, 수수료, 블록·시각 |
+| GET | `/api/v1/txs/{hash}` | tx 상세: 성공/실패, 보낸·받는 주소, 금액, 수수료, 블록·시각. 옛 체인의 tx 도 찾는다 (`legacy: true`) |
 | GET | `/api/v1/blocks/{number\|latest}` | 블록 상세 + 포함된 tx 해시 목록 |
 | GET | `/api/v1/addresses/{address}` | 잔액, nonce, EOA/컨트랙트 구분 |
-| GET | `/api/v1/addresses/{address}/txs?limit=&cursor=` | 주소의 tx 목록 (DB, 최신순). `nextCursor` 로 다음 페이지. `coverage` = DB 에 있는 범위 |
+| GET | `/api/v1/addresses/{address}/txs?limit=&cursor=` | 주소의 tx 목록 (DB, 최신순. 최근 24시간 + 옛 체인의 tx 전부). `nextCursor` 로 다음 페이지. `coverage` = DB 에 있는 범위 |
 | GET | `/api/v1/txs/{hash}/trace` | 내부 트랜잭션 (debug_traceTransaction callTracer). 노드가 debug API 를 안 열었으면 501 `trace_unsupported` |
 | GET | `/api/v1/txs/{hash}/state` | 상태 변화: 주소별 잔액·nonce·저장소 전/후 (prestateTracer diff). 501 은 위와 같다 |
 | GET | `/api/v1/tokens` | 추적 중인 토큰 목록 (홀더 수·전송 수·수집 진행) |
@@ -156,7 +170,7 @@ cd server && TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres 
 | 500 | 서버 코드 버그 (`internal_error`) |
 
 주소별 tx 목록은 JSON-RPC 에 없는 기능이라, worker 가 블록을 받아 DB 에 옮겨 적고 그걸 읽는다.
-보관 기간(기본 24시간)보다 오래된 tx 는 목록에 없다. 단건 조회(`/txs/{hash}`)는 노드에 직접 물으므로 기간 제한이 없다.
+보관 기간(기본 24시간)보다 오래된 tx 는 목록에 없다 (따로 넣어 둔 옛 체인의 tx 는 예외). 단건 조회(`/txs/{hash}`)는 노드에 직접 물으므로 기간 제한이 없다.
 
 ### 옛 체인 조회 (선택)
 
@@ -218,3 +232,6 @@ TOKENS=0x<토큰 컨트랙트 주소>@<배포 블록>      # 여러 개면 쉼�
 5. ✅ 인덱서 — worker / api 분리, Postgres, 최근 24시간 보관, 주소별 tx 목록
 6. ✅ CD — CI 통과 시 GHCR 에 이미지, 서버 cron 이 받아 교체 (pull 방식, GitHub 에 서버 정보 없음) → [deploy/README.md](deploy/README.md)
 7. ✅ 프론트/백엔드 배포 시점 분리 — 마지막 배포 이후 `client/` 가 바뀌면 web 만, `server/` 가 바뀌면 api 만 (scripts/changed-images.sh)
+8. ✅ 토큰 — ERC-20 자동 인식, 홀더 순위·분포, 전체 전송 기록, Etherscan 방식의 tx 상세
+9. ✅ 노드 교체 대응 — 체인이 바뀐 것을 감지하고, 블록 목록을 0번까지 넘겨 본다
+10. ✅ 옛 체인 조회 — 교체 전(geth · Clique)의 블록·tx 를 조회 전용 노드로 읽는다
