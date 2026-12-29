@@ -13,6 +13,8 @@
  */
 import { getTx, getBlock, getAddress, getTrace, getStateDiff, getTokenInfo, contractsAmong, isUnsupported } from './explorer.js';
 import { isTxHash, isBlockId, isAddress, parseLimit, parseCursor, parseIndexCursor, parseBlockCursor, parsePage } from './validate.js';
+import { listBlocks } from './blocklist.js';
+import { LegacyUnavailable } from './legacy.js';
 import { readFileSync } from 'node:fs';
 
 /**
@@ -77,12 +79,14 @@ export const routes = [
     // 클라이언트는 이걸 보고 "Ethereum / ETH" 같은 글자를 정한다 — 화면 코드에 체인을 박지 않는다.
     method: 'GET',
     path: /^\/api\/v1\/chain$/,
-    handle: async ({ rpc, chain }) => {
+    // legacy: 옛 체인 조회를 켰으면 그 마지막 블록 (아직 못 물어봤으면 lastBlock 이 null), 안 켰으면 null.
+    handle: async ({ rpc, chain, legacy }) => {
       const chainId = Number(BigInt(await rpc.call('eth_chainId')));
       return [200, {
         chainId,
         name: chain.name ?? (chainId === 1 ? 'Ethereum' : `Chain ${chainId}`),
         symbol: chain.symbol ?? 'ETH',
+        legacy: legacy && legacyInfo(legacy.peekHead()),
       }];
     },
   },
@@ -96,17 +100,16 @@ export const routes = [
     },
   },
   {
-    // 블록 목록 (DB, 최신순). 컬렉션 자원: /blocks  ↔  단건 자원: /blocks/{number}
+    // 블록 목록 (최신순, blocklist.js). 컬렉션 자원: /blocks  ↔  단건 자원: /blocks/{number}
     // 페이지: ?limit=25&cursor=<응답의 nextCursor>
     method: 'GET',
     path: /^\/api\/v1\/blocks$/,
-    handle: async ({ store }, _, query) => {
+    handle: async (ctx, _, query) => {
       const limit = parseLimit(query.get('limit'), 10, 25);
       if (limit === null) return [400, { error: 'invalid_limit' }];
       const cursor = query.has('cursor') ? parseBlockCursor(query.get('cursor')) : undefined;
       if (cursor === null) return [400, { error: 'invalid_cursor' }];
-      const [page, coverage] = await Promise.all([store.listBlocks({ limit, before: cursor }), store.coverage()]);
-      return [200, { ...page, coverage }];
+      return [200, await listBlocks(ctx, { limit, cursor })];
     },
   },
   {
@@ -139,9 +142,30 @@ export const routes = [
   {
     method: 'GET',
     path: /^\/api\/v1\/txs\/([^/]+)$/,
-    handle: ({ rpc, store }, [hash]) => {
+    handle: async ({ rpc, store, legacy }, [hash]) => {
       if (!isTxHash(hash)) return [400, { error: 'invalid_tx_hash' }];
-      return foundOrArchived(getTx(rpc, hash), store, { txHash: hash }, ([t]) => (
+      const tx = await getTx(rpc, hash);
+      if (tx) return [200, tx];
+      // 지금 노드에 없다 → 옛 체인의 tx 인가. 그 노드에서 못 읽으면(꺼짐, 조회를 안 켬) DB 에 남은 만큼 보여준다
+      const saved = await store.legacyTx(hash);
+      let unavailable = false;
+      if (saved && legacy) {
+        try {
+          const old = await legacy.getTx(rpc, saved.blockNumber, hash);
+          if (old) return [200, old];
+        } catch (err) {
+          if (!(err instanceof LegacyUnavailable)) throw err;
+          unavailable = true;
+        }
+      }
+      if (saved) {
+        const { blockNumber, timestamp, method, from, to, valueWei } = saved;
+        return [200, {
+          status: 'archived', hash, blockNumber, timestamp, method, from, to, valueWei,
+          transfers: await store.archivedTransfers({ txHash: hash }), ...(unavailable && { legacyUnavailable: true }),
+        }];
+      }
+      return foundOrArchived(null, store, { txHash: hash }, ([t]) => (
         { hash, blockNumber: t.blockNumber, timestamp: t.timestamp, method: t.method }));
     },
   },
@@ -154,6 +178,30 @@ export const routes = [
       return foundOrArchived(getBlock(rpc, id), store, { blockNumber: id }, ([t]) => ({ number: id, timestamp: t.timestamp }));
     },
   },
+
+  /* ── 옛 체인 (노드를 바꾸기 전의 블록) ─────────────────────────────── */
+  {
+    // 블록 번호가 지금 체인과 겹치므로 경로를 따로 둔다. tx 는 해시가 겹치지 않아 /txs/{hash} 하나로 찾는다
+    method: 'GET',
+    path: /^\/api\/v1\/legacy\/blocks\/([^/]+)$/,
+    handle: ({ legacy }, [id]) => {
+      if (!isBlockId(id) || id === 'latest') return [400, { error: 'invalid_block_id' }];
+      return found(legacy ? legacy.getBlock(id) : null);
+    },
+  },
+  {
+    method: 'GET',
+    path: /^\/api\/v1\/legacy\/blocks\/([^/]+)\/txs$/,
+    handle: async ({ store }, [id], query) => {
+      if (!isBlockId(id) || id === 'latest') return [400, { error: 'invalid_block_id' }];
+      const limit = parseLimit(query.get('limit'));
+      if (limit === null) return [400, { error: 'invalid_limit' }];
+      const before = query.has('cursor') ? parseIndexCursor(query.get('cursor')) : undefined;
+      if (before === null) return [400, { error: 'invalid_cursor' }];
+      return [200, { blockNumber: id, ...(await store.listLegacyBlockTxs(id, { limit, before })) }];
+    },
+  },
+
   {
     method: 'GET',
     path: /^\/api\/v1\/addresses\/([^/]+)$/,
@@ -175,12 +223,14 @@ export const routes = [
       const cursor = query.has('cursor') ? parseCursor(query.get('cursor')) : undefined;
       if (cursor === null) return [400, { error: 'invalid_cursor' }];
 
-      const [page, coverage] = await Promise.all([
+      const [page, coverage, legacyTxs] = await Promise.all([
         store.listAddressTxs(address, { limit, before: cursor }),
         store.coverage(),
+        store.hasLegacyTxs(),
       ]);
       // coverage: "DB 에 이 범위만 있다". 목록이 비어 있어도 '없음'이 아니라 '이 기간엔 없음'이다.
-      return [200, { address, ...page, coverage }];
+      // legacyTxs: 옛 체인의 tx 목록도 들어 있나 (기간과 상관없이 전부)
+      return [200, { address, ...page, coverage, legacyTxs }];
     },
   },
   {
@@ -354,6 +404,9 @@ class Raw {
   }
 }
 
+/** /chain 의 legacy 칸. 화면이 두 체인의 경계를 잇는 데 쓴다 */
+const legacyInfo = (head) => ({ lastBlock: head?.number ?? null, lastHash: head?.hash ?? null, lastTime: head?.timestamp ?? null });
+
 /** 트레이스 결과: null → 404, 노드가 debug API 를 지원하지 않음 → 501 */
 async function traced(promise) {
   try {
@@ -434,10 +487,12 @@ function sendJson(res, status, body) {
 /**
  * @param deps.rpc   { call, batch }               — 이더리움 노드
  * @param deps.store createStore() 의 결과 (DB)     — 테스트에서는 둘 다 가짜를 넣는다
+ * @param deps.legacy createLegacy() 의 결과 (옛 체인 노드). 없으면 옛 체인 조회를 끈다
  */
-export function createApp({ rpc, store, chain = {} }) {
+export function createApp({ rpc, store, chain = {}, legacy = null }) {
   const ctx = {
     chain,
+    legacy,
     rpc: markUpstream({ call: rpc.call.bind(rpc), batch: rpc.batch.bind(rpc) }, 'rpc_unavailable'),
     store: markUpstream(store, 'db_unavailable'),
   };
@@ -472,6 +527,7 @@ export function createApp({ rpc, store, chain = {} }) {
         console.error(`[${err.code} ${url.pathname}]`, err.message);
         return sendJson(res, 503, { error: err.code });
       }
+      if (err instanceof LegacyUnavailable) return sendJson(res, 503, { error: 'legacy_unavailable' });
       if (err instanceof URIError) return sendJson(res, 400, { error: 'bad_request' });
       console.error(`[${req.method} ${url.pathname}]`, err);
       return sendJson(res, 500, { error: 'internal_error' });

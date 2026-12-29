@@ -141,6 +141,28 @@ docker compose -f compose.yaml -f deploy/compose.prod.yaml logs -f worker   # "�
 보관 기간(`RETENTION_HOURS`)은 시간 기준이라 체인의 블록 속도와 상관없이 그 시간만큼 보관한다.
 보관 기간을 나중에 늘려도 **과거로 거슬러 채우지는 않는다** — 늘린 시점부터 더 오래 남을 뿐이다.
 
+## 옛 체인 조회 켜기 (선택)
+
+노드를 바꾸기 전 체인의 블록을 보여준다. `.env` 에 적기 전에는 새 버전을 배포해도 켜지지 않는다.
+
+```bash
+# 0) DB 백업 (운영 표의 "DB 백업"). 이 버전은 token_transfers 에 칸을 더한다. 잔액·전송 기록은 바뀌지 않는다
+# 1) .env 에 추가. 데이터 폴더는 다른 geth 가 열고 있지 않은 "사본"이어야 한다
+COMPOSE_PROFILES=legacy
+LEGACY_RPC_URL=http://legacy-geth:8545
+LEGACY_DATA_DIR=/절대/경로/옛-체인-사본          # 안에 geth/chaindata 가 있는 폴더
+LEGACY_HEAD_HASH=0x<옛 체인 마지막 블록 해시>
+LEGACY_HISTORY_FILE=/절대/경로/history.json
+
+# 2) 적용하고 확인
+docker compose -f compose.yaml -f deploy/compose.prod.yaml up -d
+docker compose -f compose.yaml -f deploy/compose.prod.yaml logs worker | grep legacy   # "옛 체인의 tx N건 …"
+curl -s 127.0.0.1:8080/api/v1/chain                                                    # legacy.lastBlock 이 나오면 연결됨
+```
+
+- 끄려면 `docker compose … stop legacy-geth` 로 멈추고 위 줄을 지운 뒤 `up -d`. DB 의 옛 tx 목록은 남는다.
+- `RESET_ON_CHAIN_CHANGE=1` 은 옛 체인의 기록이 있는 DB 를 지우지 않고 멈춘다. 옛 토큰 기록은 다시 만들 수 없기 때문이다.
+
 ## 운영
 
 | 하고 싶은 것 | 방법 |

@@ -311,3 +311,6 @@ td.num, th.num { text-align: right; }
   .filter-card { grid-template-columns: 1fr; }
   .nav { gap: .9rem; }
 }
+
+/* 블록 목록에서 옛 체인의 블록이 올 자리 (그 노드에 연결할 수 없을 때) */
+.legacy-notice { padding: 1.25rem 0; text-align: center; }

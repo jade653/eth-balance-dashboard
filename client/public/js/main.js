@@ -4,6 +4,8 @@
  *   #/                 홈: 검색 배너 · 통계 · 최신 블록 · 최신 트랜잭션
  *   #/blocks           블록 목록               #/block/{번호}     블록 상세 + 블록 안 tx
  *   #/blocks?cursor={번호}  그 번호보다 작은 블록부터 (지난 페이지. 주소에 남아 새로고침·뒤로 가기가 된다)
+ *   #/blocks?cursor=L{번호}  옛 체인의 그 번호보다 작은 블록부터 (지금 체인의 0번 다음에 이어진다)
+ *   #/legacy/block/{번호}   옛 체인(노드 교체 전)의 블록 상세. 번호가 지금 체인과 겹쳐서 주소를 나눈다
  *   #/txs              최신 트랜잭션 목록      #/tx/{해시}        트랜잭션 상세
  *   #/address/{주소}   주소: 잔액 · 토큰 보유 · tx 목록   (/tokentxns: 토큰 전송)
  *   #/tokens           추적 중인 토큰 목록     #/token/{주소}     토큰: 개요 · 전송 (/holders: 홀더)
@@ -69,9 +71,16 @@ const ICON = {
 
 const link = (href, text, cls) => h('a', { href, class: cls }, text);
 const addrLink = (a, keep = 8) => (a ? link(`#/address/${a}`, shortHex(a, keep), 'mono') : h('span', { class: 'muted' }, '—'));
-const blockLink = (n) => link(`#/block/${n}`, formatInteger(String(n)));
+const blockHref = (n, legacy) => `#/${legacy ? 'legacy/' : ''}block/${n}`;
+const blockLink = (n, legacy) => link(blockHref(n, legacy), formatInteger(String(n)));
+/** 옛 체인의 블록 번호 옆에 붙이는 표시. 두 체인의 번호가 겹치므로 없으면 어느 체인인지 알 수 없다 */
+const legacyBadge = () => h('span', { class: 'badge neutral', title: '체인 노드를 교체하기 전의 기록' }, '옛 체인');
+const blockCell = (n, legacy) => (legacy ? h('span', { class: 'chip-row' }, legacyBlockLink(n), legacyBadge()) : blockLink(n));
+/** 서버가 옛 체인 조회를 안 켰으면 열 수 없는 화면이므로 번호만 보여준다 */
+const legacyBlockLink = (n) => (CHAIN.legacy ? blockLink(n, true) : h('span', {}, formatInteger(String(n))));
 /** 화면에 보일 체인 이름·잔액 단위. 시작할 때 /api/v1/chain 에서 받아 채운다 */
-const CHAIN = { chainId: null, name: 'Ethereum', symbol: 'ETH' };
+// legacy: 옛 체인의 마지막 블록 { lastBlock, lastHash, lastTime }. 서버가 옛 체인 조회를 안 켰으면 null
+const CHAIN = { chainId: null, name: 'Ethereum', symbol: 'ETH', legacy: null };
 const eth = (wei, digits = 18) => `${weiToEth(wei, digits)} ${CHAIN.symbol}`;
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 /**
@@ -83,7 +92,13 @@ const minerCell = (m, keep) => (!m ? h('span', { class: 'muted' }, '-')
     : addrLink(m, keep));
 const gwei = (wei) => formatGasPrice(wei); // 보통 Gwei, Gwei 로 0 이 되는 작은 값은 wei
 /** 실시간으로 줄어드는 "N초 전". data-ts 를 달아 두면 아래 타이머가 매초 다시 쓴다 */
-const age = (iso) => h('span', { class: 'age', 'data-ts': iso, title: localTime(iso) }, timeAgo(iso));
+const age = (iso) => (!iso ? h('span', { class: 'muted', title: '제네시스 블록에는 시각이 적혀 있지 않다' }, '-') : h('span', { class: 'age', 'data-ts': iso, title: localTime(iso) }, timeAgo(iso)));
+/**
+ * 제네시스 블록(0번)에는 시각이 0 으로 적혀 있다. 체인이 시작한 때를 보여주려고 1번 블록의 시각을 빌려 쓴다.
+ * 못 받으면 null (0번 화면 자체는 그대로 나온다)
+ */
+const genesisTime = (legacy) => api(`${legacy ? '/legacy' : ''}/blocks/1`).then((b) => b.timestamp ?? null, () => null);
+const GENESIS_TIME_HINT = '0번 블록에는 시각이 적혀 있지 않아 1번 블록의 시각을 보여준다';
 const localTime = (iso) => new Date(iso).toLocaleString('ko-KR', { hour12: false, timeZoneName: 'short' });
 const hint = (text) => h('span', { class: 'hint', title: text, 'aria-label': text }, '?');
 
@@ -190,6 +205,7 @@ async function api(path) {
 const ERROR_TEXT = {
   not_found: '찾을 수 없습니다.',
   rpc_unavailable: '노드(RPC)에 연결할 수 없습니다. 잠시 후 다시 시도하세요.',
+  legacy_unavailable: '옛 체인 노드에 연결할 수 없습니다. 지금 체인의 블록과 트랜잭션은 정상적으로 볼 수 있습니다.',
   db_unavailable: 'DB 에 연결할 수 없어 목록을 불러오지 못했습니다.',
   invalid_tx_hash: 'tx 해시 형식이 아닙니다.',
   invalid_address: '주소 형식이 아닙니다.',
@@ -296,7 +312,7 @@ function txTable(items, { address } = {}) {
     h('tbody', {}, items.map((t) => h('tr', {},
       h('td', {}, link(`#/tx/${t.hash}`, shortHex(t.hash, 8), 'mono')),
       h('td', {}, h('span', { class: 'method', title: t.method ?? '' }, methodLabel(t.method))),
-      h('td', {}, blockLink(t.blockNumber)),
+      h('td', {}, blockCell(t.blockNumber, t.legacy)),
       h('td', { class: 'muted' }, age(t.timestamp)),
       h('td', {}, sameAddr(t.from, address) ? h('span', { class: 'mono' }, shortHex(t.from, 8)) : addrLink(t.from)),
       address ? h('td', {}, h('span', { class: `badge ${t.direction}` }, { in: 'IN', out: 'OUT', self: 'SELF' }[t.direction])) : null,
@@ -358,7 +374,7 @@ function tokenTransferTable(items, { holder, showToken } = {}) {
     h('tbody', {}, items.map((t) => h('tr', {},
       h('td', {}, link(`#/tx/${t.txHash}`, shortHex(t.txHash, 8), 'mono')),
       h('td', {}, h('span', { class: 'method', title: t.method ?? '' }, methodLabel(t.method))),
-      h('td', {}, blockLink(t.blockNumber)),
+      h('td', {}, blockCell(t.blockNumber, t.legacy)),
       h('td', { class: 'muted' }, t.timestamp ? age(t.timestamp) : '-'),
       h('td', {}, who(t.from)),
       holder ? h('td', {}, h('span', { class: `badge ${t.direction}` }, { in: 'IN', out: 'OUT', self: 'SELF' }[t.direction])) : null,
@@ -436,28 +452,36 @@ function statCells(health, stats, blocks) {
 const BLOCKS_PER_PAGE = 25;
 
 async function blocksView(cursor) {
-  const { items, nextCursor, coverage } = await api(`/blocks?limit=${BLOCKS_PER_PAGE}${cursor ? `&cursor=${cursor}` : ''}`);
-  const to = blockPager({ cursor, nextCursor, coverage, limit: BLOCKS_PER_PAGE });
+  const { items, nextCursor, coverage, legacyUnavailable } = await api(`/blocks?limit=${BLOCKS_PER_PAGE}${cursor ? `&cursor=${cursor}` : ''}`);
+  for (const b of items) {
+    if (b.number !== '0' || b.timestamp) continue;
+    const first = items.find((x) => x.number === '1' && !x.legacy === !b.legacy);
+    b.timestamp = first ? first.timestamp : await genesisTime(b.legacy);
+  }
+  const legacyLast = (await legacyChain())?.lastBlock ?? null;
+  const latest = coverage?.toBlock ?? (cursor ? null : items[0]?.number);
+  const to = blockPager({ cursor, nextCursor, latest, legacyLast, limit: BLOCKS_PER_PAGE });
   const btn = (text, href) => h('button', { type: 'button', disabled: !href, onclick: () => { location.hash = href; } }, text);
   const pager = () => h('div', { class: 'pager' },
-    btn('맨 앞', to.newest), btn('‹ 이전', to.newer), btn('다음 ›', to.older), btn('맨 뒤', to.oldest));
+    btn('맨 앞', to.newest), btn('‹ 이전', to.newer), btn('다음 ›', to.older), btn('맨 뒤', to.oldest),
+    legacyLast != null ? btn('옛 체인', cursor === `L${legacyLast + 1}` ? null : `#/blocks?cursor=L${legacyLast + 1}`) : null);
 
-  const rangeText = items.length
-    ? `블록 ${formatInteger(items[0].number)} ~ ${formatInteger(items.at(-1).number)} (보관 범위 ${formatInteger(coverage.fromBlock)} ~ ${formatInteger(coverage.toBlock)})`
-    : '표시할 블록이 없습니다. 보관 기간이 지났을 수 있습니다.';
+  const nameOf = (b) => `${b.legacy ? '옛 체인 ' : ''}${formatInteger(b.number)}`;
+  const rangeText = items.length ? `블록 ${nameOf(items[0])} ~ ${nameOf(items.at(-1))}` : '표시할 블록이 없습니다.';
+  const notice = legacyUnavailable ? h('p', { class: 'muted legacy-notice' }, ERROR_TEXT.legacy_unavailable) : null;
   const table = h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['블록', 'Age', 'Txn', '생성자', '가스 사용', '가스 한도', '기본 수수료'].map((c, i) => h('th', { class: i >= 4 ? 'num' : null }, c)))),
     h('tbody', {}, items.map((b) => h('tr', {},
-      h('td', {}, blockLink(b.number)),
+      h('td', {}, blockCell(b.number, b.legacy)),
       h('td', { class: 'muted' }, age(b.timestamp)),
-      h('td', {}, link(`#/block/${b.number}`, String(b.txCount))),
-      h('td', {}, minerCell(b.miner)),
+      h('td', {}, link(blockHref(b.number, b.legacy), String(b.txCount))),
+      h('td', {}, minerCell(b.number === '0' ? null : b.miner)), // 제네시스 블록은 만든 사람이 없다
       h('td', { class: 'num' }, b.gasUsed ? `${formatInteger(b.gasUsed)} (${percent(b.gasUsed, b.gasLimit)})` : '-'),
       h('td', { class: 'num' }, b.gasLimit ? formatInteger(b.gasLimit) : '-'),
       h('td', { class: 'num' }, b.baseFeePerGasWei ? gwei(b.baseFeePerGasWei) : '-'),
     )))));
   return {
-    nodes: [page(pageTitle('블록'), card(null, h('div', { class: 'card-body' }, h('div', { class: 'table-meta' }, h('span', {}, rangeText), pager()), table, h('div', { class: 'table-meta pager-bottom' }, pager()))))],
+    nodes: [page(pageTitle('블록'), card(null, h('div', { class: 'card-body' }, h('div', { class: 'table-meta' }, h('span', {}, rangeText), pager()), items.length || !notice ? table : null, notice, h('div', { class: 'table-meta pager-bottom' }, pager()))))],
   };
 }
 
@@ -577,13 +601,13 @@ const archivedTime = (x) => (x.timestamp
   : undefined);
 
 /** 노드에는 없고 DB 에 토큰 전송만 남은 tx·블록 (노드를 새 체인으로 바꾸기 전의 기록) */
-function archivedView(title, sub, rows, transfers) {
+function archivedView(title, sub, rows, transfers, note = '체인 노드를 교체하기 전의 기록입니다. 탐색기에 저장된 토큰 전송만 볼 수 있고, 수수료·로그 같은 나머지 정보는 없습니다.') {
   return {
     nodes: [page(
       pageTitle(title, sub),
       card(null, h('div', { class: 'card-body' }, overview([
-        ['상태', '지금 노드에는 없는 기록', h('span', {}, h('span', { class: 'badge neutral' }, '이전 체인 기록'),
-          h('span', { class: 'muted' }, ' 체인 노드를 교체하기 전의 기록입니다. 탐색기에 저장된 토큰 전송만 볼 수 있고, 수수료·로그 같은 나머지 정보는 없습니다.'))],
+        ['상태', '지금 노드에는 없는 기록', h('span', {}, h('span', { class: 'badge neutral' }, '옛 체인 기록'),
+          h('span', { class: 'muted' }, ` ${note}`))],
         ...rows,
       ]))),
       h('div', { style: 'height:1rem' }),
@@ -597,10 +621,16 @@ async function txView(hash, tab = 'overview') {
   if (t.status === 'archived') {
     return archivedView('트랜잭션 상세', null, [
       ['트랜잭션 해시', '이 트랜잭션의 고유 식별자', h('span', {}, h('span', { class: 'mono' }, t.hash), copyBtn(t.hash))],
-      ['블록', '이전 체인에서의 블록 번호', blockLink(t.blockNumber)],
+      ['블록', '옛 체인에서의 블록 번호', legacyBlockLink(t.blockNumber)],
       ['타임스탬프', '블록이 만들어진 시각', archivedTime(t)],
       ['Method', '호출한 함수', t.method ? h('span', { class: 'method', title: t.method }, methodLabel(t.method)) : undefined],
-    ], t.transfers);
+      ...(t.from ? [
+        ['보낸 주소 (From)', '이 tx 에 서명한 주소', addrLink(t.from, 20)],
+        ['받는 주소 (To)', '받은 주소 또는 호출한 컨트랙트', t.to ? addrLink(t.to, 20) : '컨트랙트 생성'],
+        ['금액 (Value)', `보낸 ${CHAIN.symbol}`, eth(t.valueWei)],
+      ] : []),
+    ], t.transfers, !t.from ? undefined
+      : `${t.legacyUnavailable ? ERROR_TEXT.legacy_unavailable : '체인 노드를 교체하기 전의 기록입니다.'} 저장된 기본 정보만 보여주며, 성공 여부·수수료·로그는 알 수 없습니다.`);
   }
   const base = `#/tx/${hash}`;
   const tabs = tabBar([
@@ -621,7 +651,8 @@ async function txView(hash, tab = 'overview') {
 }
 
 function overviewTab(t, health) {
-  const confirmations = t.blockNumber && health ? BigInt(health.block) - BigInt(t.blockNumber) + 1n : null;
+  // 옛 체인은 더 자라지 않고 번호도 이어지지 않으므로 확인 수를 세지 않는다
+  const confirmations = t.blockNumber && health && !t.legacy ? BigInt(health.block) - BigInt(t.blockNumber) + 1n : null;
   const status = { success: ['success', '성공'], failed: ['failed', '실패'], pending: ['pending', '대기 중'] }[t.status];
   const toIsContract = isContractIn(t, t.to) || (t.input && t.input !== '0x');
 
@@ -629,7 +660,7 @@ function overviewTab(t, health) {
   const statusCell = h('span', {}, h('span', { class: `badge ${status[0]}` }, status[1]));
   // 내부 트랜잭션 중 ETH 가 오간 것 (트레이스, 늦게 채운다. 없거나 지원 안 하면 줄을 숨긴다)
   const internalRow = h('div', { class: 'kv-row', hidden: true });
-  if (t.status !== 'pending' && TRACE.supported !== false) {
+  if (t.status !== 'pending' && !t.legacy && TRACE.supported !== false) {
     api(`/txs/${t.hash}/trace`).then((tr) => {
       TRACE.supported = true;
       if (t.status === 'failed' && (tr.revertReason || tr.error)) {
@@ -661,7 +692,7 @@ function overviewTab(t, health) {
     ['트랜잭션 해시', '이 트랜잭션의 고유 식별자', h('span', {}, h('span', { class: 'mono' }, t.hash), copyBtn(t.hash))],
     ['상태', '실행 결과. 실패해도 수수료는 나간다', statusCell],
     ['블록', '이 트랜잭션이 포함된 블록', t.blockNumber
-      ? h('span', {}, blockLink(t.blockNumber), ' ', confirmations != null ? h('span', { class: 'badge neutral' }, `${formatInteger(confirmations.toString())} 블록 확인`) : null)
+      ? h('span', {}, blockCell(t.blockNumber, t.legacy), ' ', confirmations != null ? h('span', { class: 'badge neutral' }, `${formatInteger(confirmations.toString())} 블록 확인`) : null)
       : h('span', { class: 'muted' }, '(대기 중)')],
     ['타임스탬프', '블록이 만들어진 시각', t.timestamp
       ? h('span', { class: 'ts' }, icon(ICON.clock), age(t.timestamp), h('span', { class: 'chip', title: localTime(t.timestamp) }, formatUtc(t.timestamp)))
@@ -742,8 +773,13 @@ function logsTab(t) {
   return card(h('span', {}, '트랜잭션 영수증 이벤트 로그'), h('div', { class: 'card-body' }, rows));
 }
 
+/** 옛 체인의 tx 는 다시 실행해 볼 수 없다: 그 시점의 상태가 남아 있지 않다 */
+const noLegacyTrace = () => card(null, h('div', { class: 'card-body' }, h('div', { class: 'empty' },
+  '옛 체인의 트랜잭션은 이 정보를 볼 수 없습니다. 실행 당시의 상태 데이터가 보관돼 있지 않습니다.')));
+
 /** 내부 트랜잭션 탭 (트레이스). 기본은 값이 오간 호출만, "모든 호출" 을 켜면 전부 */
 function internalTab(t) {
+  if (t.legacy) return noLegacyTrace();
   const body = h('div', {}, h('div', { class: 'loading' }, '트레이스 불러오는 중…'));
   api(`/txs/${t.hash}/trace`).then((tr) => {
     const all = h('input', { type: 'checkbox' });
@@ -771,6 +807,7 @@ function internalTab(t) {
 
 /** 상태 탭: 주소마다 잔액 전/후/차이, nonce, 바뀐 저장소 칸 (Etherscan 의 State Differences) */
 function stateTab(t) {
+  if (t.legacy) return noLegacyTrace();
   const body = h('div', {}, h('div', { class: 'loading' }, '상태 변화 불러오는 중…'));
   api(`/txs/${t.hash}/state`).then(({ items }) => {
     const diffCell = (b, a) => {
@@ -1018,27 +1055,62 @@ async function tokensView() {
 
 /* ── 화면: 블록 상세 ────────────────────────────────────────────────────── */
 
-async function blockView(id) {
-  const b = await api(`/blocks/${id}`);
+const legacyBlockView = (id) => blockView(id, true);
+
+async function blockView(id, legacy = false) {
+  const [b, old, health] = await Promise.all([
+    api(`${legacy ? '/legacy' : ''}/blocks/${id}`).catch((err) => {
+      if (err.status === 404 && !legacy) return null;
+      throw err;
+    }),
+    legacyChain(),
+    legacy ? api('/health').catch(() => null) : null, // 같은 번호가 지금 체인에도 있는지
+  ]);
+  const inOld = old?.lastBlock != null && id !== 'latest' && BigInt(id) <= BigInt(old.lastBlock);
+  // 지금 체인에는 아직 없는 번호. 옛 체인에 있으면 그리로 안내한다 (archived = DB 에 토큰 전송만 남은 것. 옛 체인 쪽이 더 자세하다)
+  if (!b || (b.status === 'archived' && inOld)) {
+    return { nodes: [page(h('p', { class: 'error' }, ERROR_TEXT.not_found),
+      inOld ? h('p', {}, '옛 체인에는 이 번호의 블록이 있습니다: ', blockLink(id, true)) : null)] };
+  }
   if (b.status === 'archived') {
     return archivedView('블록', h('span', { class: 'sub' }, `#${formatInteger(b.number)}`), [
-      ['블록 높이', '이전 체인에서의 블록 번호', h('strong', {}, formatInteger(b.number))],
+      ['블록 높이', '옛 체인에서의 블록 번호', h('strong', {}, formatInteger(b.number))],
       ['시각', '블록이 만들어진 시각', archivedTime(b)],
     ], b.transfers);
   }
   const n = BigInt(b.number);
+  const genesis = n === 0n;
+  const time = b.timestamp ?? (genesis ? await genesisTime(legacy) : null);
+  // 화살표는 한 체인 안에서만 움직인다. 두 체인의 경계는 아래 "옛 체인 / 다음 체인" 줄로 잇는다
   const arrows = h('span', { class: 'nav-arrows' },
-    n > 0n ? h('a', { href: `#/block/${n - 1n}`, title: '이전 블록', 'aria-label': '이전 블록' }, icon(ICON.left)) : null,
-    h('a', { href: `#/block/${n + 1n}`, title: '다음 블록', 'aria-label': '다음 블록' }, icon(ICON.right)));
+    genesis ? null : h('a', { href: blockHref(n - 1n, legacy), title: '이전 블록', 'aria-label': '이전 블록' }, icon(ICON.left)),
+    b.isLast ? null : h('a', { href: blockHref(n + 1n, legacy), title: '다음 블록', 'aria-label': '다음 블록' }, icon(ICON.right)));
+  const none = (text) => h('span', { class: 'muted' }, text);
+  const boundary = !legacy && genesis && old
+    ? ['옛 체인', '체인 노드를 교체하며 블록 번호가 0 부터 다시 시작했다. 잔액과 컨트랙트는 이어받았지만 블록끼리 해시로 이어져 있지는 않다',
+      old.lastBlock != null
+        ? h('span', {}, '같은 번호의 블록 ', blockLink(0, true), none(' · '), '마지막 블록 ', blockLink(old.lastBlock, true), none(` (${localTime(old.lastTime)})`))
+        : none(ERROR_TEXT.legacy_unavailable)]
+    : b.isLast
+      ? ['다음 체인', '이 블록 뒤에 체인 노드를 교체했고, 블록 번호가 0 부터 다시 시작했다', h('span', {}, '지금 체인의 ', link('#/block/0', '0번 블록'))]
+      : !legacy && inOld && id !== 'latest'
+        ? ['옛 체인', '체인 노드를 교체하며 블록 번호가 0 부터 다시 시작해서, 같은 번호의 블록이 옛 체인에도 있다', h('span', {}, '같은 번호의 블록 ', blockLink(b.number, true))]
+        : legacy && health?.block != null && n <= BigInt(health.block)
+          ? ['지금 체인', '체인 노드를 교체하며 블록 번호가 0 부터 다시 시작해서, 같은 번호의 블록이 지금 체인에도 있다', h('span', {}, '같은 번호의 블록 ', blockLink(b.number))]
+          : ['', '', undefined];
 
   const info = overview([
     ['블록 높이', '체인의 처음부터 몇 번째 블록인가', h('span', {}, h('strong', {}, formatInteger(b.number)), arrows)],
-    ['시각', '블록이 만들어진 시각', h('span', {}, age(b.timestamp), h('span', { class: 'muted' }, ` (${localTime(b.timestamp)})`))],
+    boundary,
+    ['시각', genesis ? GENESIS_TIME_HINT : '블록이 만들어진 시각', time
+      ? h('span', {}, age(time), none(` (${localTime(time)})`), genesis ? none(' · 1번 블록 기준') : null)
+      : none('-')],
     ['트랜잭션', '이 블록에 담긴 tx 수', h('span', {},
       h('a', { href: location.hash, onclick: (e) => { e.preventDefault(); document.getElementById('block-txs')?.scrollIntoView({ behavior: 'smooth' }); } },
         `트랜잭션 ${b.txCount}개`), '가 이 블록에 있음')],
     'hr',
-    ['생성자 (Fee Recipient)', '블록을 만들고 우선순위 수수료를 받은 주소', b.miner?.toLowerCase() === ZERO_ADDR
+    ['생성자 (Fee Recipient)', legacy ? '블록에 서명한 주소. miner 칸은 비어 있어 extraData 의 Clique 서명에서 계산했다' : '블록을 만들고 우선순위 수수료를 받은 주소',
+      genesis ? h('span', {}, h('span', { class: 'mono' }, ZERO_ADDR), none(' — 제네시스 블록')) : b.miner?.toLowerCase() === ZERO_ADDR
       ? h('span', {}, h('span', { class: 'mono' }, b.miner), h('span', { class: 'muted' }, ' — PoA 체인: 블록 서명자는 extraData 의 서명에 들어 있다'))
       : h('span', {}, link(`#/address/${b.miner}`, b.miner, 'mono'), copyBtn(b.miner))],
     ['가스 사용', '블록 안 tx 들이 쓴 가스 합계 / 한도', `${formatInteger(b.gasUsed)} (${percent(b.gasUsed, b.gasLimit)})`],
@@ -1046,27 +1118,28 @@ async function blockView(id) {
     ['기본 수수료', 'EIP-1559 base fee. 가스 1단위당, 소각된다', b.baseFeePerGasWei ? h('span', {}, gwei(b.baseFeePerGasWei), h('span', { class: 'muted' }, ` (${eth(b.baseFeePerGasWei)})`)) : undefined],
     'hr',
     ['해시', '이 블록의 고유 식별자', h('span', {}, h('span', { class: 'mono' }, b.hash), copyBtn(b.hash))],
-    ['부모 해시', '직전 블록의 해시. 이 연결이 "체인"이다', link(`#/block/${n - 1n}`, b.parentHash, 'mono')],
+    ['부모 해시', '직전 블록의 해시. 이 연결이 "체인"이다', genesis ? h('span', { class: 'mono' }, b.parentHash) : link(blockHref(n - 1n, legacy), b.parentHash, 'mono')],
   ]);
 
   const list = pagedTxCard('블록 안의 트랜잭션',
-    (cursor) => api(`/blocks/${b.number}/txs?limit=25${cursor ? `&cursor=${cursor}` : ''}`));
+    (cursor) => api(`${legacy ? '/legacy' : ''}/blocks/${b.number}/txs?limit=25${cursor ? `&cursor=${cursor}` : ''}`),
+    undefined, legacy ? { metaText: () => '옛 체인의 트랜잭션 (보관 기간 없음)' } : {});
   list.id = 'block-txs';
 
   // 인덱서 보관 범위 밖 블록이면 DB 에 tx 가 없다 → 노드에서 받은 해시 목록이라도 보여준다
   const fallback = b.txCount > 0 ? h('section', { class: 'card', style: 'margin-top:1rem', hidden: true },
-    h('div', { class: 'card-header' }, `블록 안의 트랜잭션 ${b.txCount}개 (인덱서 보관 범위 밖이라 해시만 표시)`),
+    h('div', { class: 'card-header' }, `블록 안의 트랜잭션 ${b.txCount}개 (목록이 저장돼 있지 않아 해시만 표시)`),
     h('div', { class: 'card-body' }, h('div', { style: 'columns: 2 24rem; padding:.75rem 0' },
-      b.transactions.map((tx) => h('div', { style: 'padding:.15rem 0' }, link(`#/tx/${tx}`, shortHex(tx, 12), 'mono')))))) : null;
+      b.transactions.map((tx) => h('div', { style: 'padding:.15rem 0' }, legacy ? h('span', { class: 'mono', title: tx }, shortHex(tx, 12)) : link(`#/tx/${tx}`, shortHex(tx, 12), 'mono')))))) : null;
   if (fallback) {
-    api(`/blocks/${b.number}/txs?limit=1`)
+    api(`${legacy ? '/legacy' : ''}/blocks/${b.number}/txs?limit=1`)
       .then((p) => { if (p.items.length === 0) { fallback.hidden = false; list.hidden = true; list.id = ''; fallback.id = 'block-txs'; } })
       .catch(() => { fallback.hidden = false; });
   }
 
   return {
     nodes: [page(
-      pageTitle('블록', h('span', { class: 'sub' }, `#${formatInteger(b.number)}`)),
+      pageTitle('블록', h('span', { class: 'sub' }, `#${formatInteger(b.number)}`), legacy ? legacyBadge() : null),
       h('div', { class: 'tabs' }, h('span', { class: 'tab active' }, '개요')),
       card(null, h('div', { class: 'card-body' }, info)),
       h('div', { style: 'height:1rem' }),
@@ -1125,7 +1198,8 @@ async function addressView(address, sub) {
       render: (p) => tokenTransferTable(p.items, { holder: address, showToken: true }),
       metaText: () => '추적 중인 토큰에서 이 주소가 보내거나 받은 전송, 최신순 (보관 기간 없음)',
     })
-    : pagedTxCard(null, (cursor) => api(`/addresses/${address}/txs?limit=25${cursor ? `&cursor=${cursor}` : ''}`), { address });
+    : pagedTxCard(null, (cursor) => api(`/addresses/${address}/txs?limit=25${cursor ? `&cursor=${cursor}` : ''}`), { address },
+      { metaText: (p) => coverageText(p.coverage) + (p.legacyTxs ? ' · 옛 체인의 트랜잭션은 모두' : '') });
 
   return {
     nodes: [page(
@@ -1142,11 +1216,12 @@ async function addressView(address, sub) {
 const ADDR = '(0x[0-9a-fA-F]{40})';
 const routes = [
   [/^#\/?$/, homeView, 'home'],
-  [/^#\/blocks(?:\?cursor=(\d+))?$/, blocksView, 'blocks'],
+  [/^#\/blocks(?:\?cursor=(L?\d+))?$/, blocksView, 'blocks'],
   [/^#\/txs$/, txsView, 'txs'],
   [/^#\/tokens$/, tokensView, 'tokens'],
   [/^#\/tx\/(0x[0-9a-fA-F]{64})(?:\/(logs|internal|state|authorizations))?$/, txView, 'txs'],
-  [/^#\/block\/(latest|\d+)$/, blockView, 'blocks'],
+  [/^#\/block\/(latest|\d+)$/, (id) => blockView(id), 'blocks'],
+  [/^#\/legacy\/block\/(\d+)$/, legacyBlockView, 'blocks'],
   [new RegExp(`^#/address/${ADDR}(?:/(tokentxns))?$`), addressView, null],
   // #/token/{주소}, #/token/{주소}/holders, #/token/{주소}?a={홀더}
   [new RegExp(`^#/token/${ADDR}(?:/(holders))?(?:\\?a=${ADDR})?$`), (t, sub, holder) => tokenView(t, sub, holder?.toLowerCase()), 'tokens'],
@@ -1183,6 +1258,15 @@ async function render() {
     if (seq !== renderSeq) return;
     view.replaceChildren(page(h('p', { class: 'error' }, errText(err))));
   }
+}
+
+/**
+ * 옛 체인의 마지막 블록. 서버가 조회를 안 켰으면 null.
+ * 화면을 연 때 그 노드가 꺼져 있었으면(lastBlock 이 null) 다시 물어본다. 서버는 기다리지 않고 바로 대답한다.
+ */
+async function legacyChain() {
+  if (CHAIN.legacy && CHAIN.legacy.lastBlock == null) CHAIN.legacy = (await api('/chain').catch(() => CHAIN)).legacy;
+  return CHAIN.legacy;
 }
 
 /** 체인 정보를 받아 이름·단위를 정하고 고정 문구(상단 로고·제목·하단)를 채운다 */

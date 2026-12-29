@@ -51,13 +51,17 @@ export function parseIndexCursor(v) {
   return typeof v === 'string' && /^(0|[1-9]\d{0,5})$/.test(v) ? Number(v) : null;
 }
 
+// 커서 앞의 L 은 "옛 체인의 블록 번호"라는 표시다 (새 체인은 번호가 0 부터 다시 시작해서 번호만으로는 구분이 안 된다).
+
 // 블록 목록의 커서 = 블록 번호 하나 ("이 번호보다 작은 블록부터"). 0 보다 작은 블록은 없으므로 0 은 받지 않는다. 틀리면 null.
 export function parseBlockCursor(v) {
-  return typeof v === 'string' && /^[1-9]\d{0,14}$/.test(v) ? Number(v) : null;
+  const m = typeof v === 'string' && /^(L?)([1-9]\d{0,14})$/.exec(v);
+  return m ? { legacy: m[1] === 'L', before: Number(m[2]) } : null;
 }
 
 // 페이지 커서 "<블록번호>-<블록 안 순서>" (응답의 nextCursor 를 그대로 돌려받는다). 틀리면 null.
+// → [era, 블록번호, 순서]. era 는 1 = 지금 체인, 0 = 옛 체인 (db.js 의 정렬 순서와 같다)
 export function parseCursor(v) {
-  const m = typeof v === 'string' && /^(0|[1-9]\d{0,14})-(0|[1-9]\d{0,5})$/.exec(v);
-  return m ? [m[1], Number(m[2])] : null;
+  const m = typeof v === 'string' && /^(L?)(0|[1-9]\d{0,14})-(0|[1-9]\d{0,5})$/.exec(v);
+  return m ? [m[1] ? 0 : 1, m[2], Number(m[3])] : null;
 }

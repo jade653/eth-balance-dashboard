@@ -66,7 +66,13 @@ docker compose down                    # DB 데이터는 볼륨에 남는다 (-v
 | `RPC_HTTP_URL` | publicnode 메인넷 | API 키가 든 URL 은 여기에 |
 | `POSTGRES_PASSWORD` | `explorer` | **서버에서는 반드시 바꿀 것** |
 | `CHAIN_NAME` / `NATIVE_SYMBOL` | (자동) | 화면의 체인 이름·잔액 단위. 비우면 chainId 1 → Ethereum / ETH |
-| `RESET_ON_CHAIN_CHANGE` | (없음) | `1` 이면 DB 에 다른 체인의 데이터가 있을 때 지우고 새로 쌓는다. 체인을 바꿀 때 한 번만 |
+| `RESET_ON_CHAIN_CHANGE` | (없음) | `1` 이면 DB 에 다른 체인의 데이터가 있을 때 지우고 새로 쌓는다. 체인을 바꿀 때 한 번만. 옛 체인의 기록이 들어 있는 DB 는 지우지 않고 멈춘다 |
+| `COMPOSE_PROFILES` | (없음) | `legacy` 면 옛 체인 조회 전용 노드(`legacy-geth`)도 띄운다 → [옛 체인 조회](#옛-체인-조회-선택) |
+| `LEGACY_RPC_URL` | (없음) | 옛 체인 노드 주소. 위 노드를 쓰면 `http://legacy-geth:8545`. 비우면 옛 체인 조회를 끈다 |
+| `LEGACY_HEAD_HASH` | (없음) | 옛 체인의 마지막 블록 해시. 노드의 데이터가 이것과 다르면 쓰지 않는다 |
+| `LEGACY_DATA_DIR` | (Docker 볼륨) | 옛 체인 데이터 폴더(geth 의 `--datadir`). **geth 하나만 열 수 있고, 켜질 때 파일을 정리하므로 원본이 아니라 사본을 준다** |
+| `LEGACY_HISTORY_FILE` | (없음) | 옛 체인의 tx 목록 파일(JSON). worker 가 시작할 때 DB 에 넣는다 |
+| `LEGACY_USER` | `1000:1000` | 데이터 폴더 주인의 `uid:gid` |
 | `RETENTION_HOURS` | `24` | 인덱서 보관 기간. 메인넷 실측 약 0.9~1.2GB/일 (tx 당 약 580바이트, 색인 포함) |
 | `TOKEN_DISCOVERY` | `auto` | 토큰 자동 인식. `auto` = 공개 체인(이더리움 메인넷·테스트넷, 주요 L2)이 아니면 켠다 / `on` / `off` |
 | `TOKEN_DISCOVERY_FROM` | `0` | 자동 인식을 이 블록부터 훑는다 (처음 한 번만. 그 뒤로는 DB 에 적힌 곳부터 이어서) |
@@ -120,7 +126,9 @@ cd server && TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres 
 |---|---|---|
 | GET | `/api/v1/health` | 서버·RPC 상태 + 인덱서 범위·지연 |
 | GET | `/api/v1/stats` | 홈 통계: 24시간 tx 수, 평균 블록 시간 (DB) |
-| GET | `/api/v1/blocks?limit=&cursor=` | 블록 목록 (DB, 최신순, 최대 25). `nextCursor` 로 다음 페이지. `coverage` = DB 에 있는 범위 |
+| GET | `/api/v1/blocks?limit=&cursor=` | 블록 목록 (최신순, 최대 25). 최근 24시간은 DB, 그 전은 노드에서 0번까지, 이어서 옛 체인. `nextCursor` 로 다음 페이지. `coverage` = DB 에 있는 범위 |
+| GET | `/api/v1/legacy/blocks/{number}` | 옛 체인의 블록 상세. 번호가 지금 체인과 겹쳐서 경로를 나눈다. tx 는 `/txs/{hash}` 하나로 찾는다 |
+| GET | `/api/v1/legacy/blocks/{number}/txs?limit=&cursor=` | 옛 체인 블록 안의 tx 목록 (DB) |
 | GET | `/api/v1/txs?limit=` | 최신 tx 목록 (DB, 최대 25) |
 | GET | `/api/v1/blocks/{number}/txs?limit=&cursor=` | 블록 안의 tx 목록 (DB) |
 | GET | `/api/v1/txs/{hash}` | tx 상세: 성공/실패, 보낸·받는 주소, 금액, 수수료, 블록·시각 |
@@ -144,11 +152,28 @@ cd server && TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres 
 | 400 | 형식이 틀림 (`invalid_tx_hash` 등) — 노드에 묻지도 않는다 |
 | 404 | 형식은 맞는데 없음 (`not_found`) |
 | 405 | 경로는 있는데 메서드가 틀림 (`Allow` 헤더 포함) |
-| 503 | 노드(RPC)나 DB 에 못 닿음 (`rpc_unavailable` / `db_unavailable`) |
+| 503 | 노드(RPC)나 DB 에 못 닿음 (`rpc_unavailable` / `db_unavailable` / `legacy_unavailable`) |
 | 500 | 서버 코드 버그 (`internal_error`) |
 
 주소별 tx 목록은 JSON-RPC 에 없는 기능이라, worker 가 블록을 받아 DB 에 옮겨 적고 그걸 읽는다.
 보관 기간(기본 24시간)보다 오래된 tx 는 목록에 없다. 단건 조회(`/txs/{hash}`)는 노드에 직접 물으므로 기간 제한이 없다.
+
+### 옛 체인 조회 (선택)
+
+노드를 geth(Clique)에서 Besu(QBFT)로 바꾸며 상태만 옮긴 체인은 블록 번호가 0 부터 다시 시작한다. 그 전의 블록은 지금 노드에 없으므로
+옛 데이터를 여는 조회 전용 geth(`legacy-geth`)를 따로 두고 읽는다.
+
+```
+블록 목록:  지금 체인 최신 … 0번  →  옛 체인 마지막 … 0번      커서: 553710 … 1  →  L15678290 … L1
+```
+
+- **번호가 겹친다.** 같은 번호의 블록이 두 체인에 있으므로 화면은 `#/legacy/block/{번호}`, API 는 `legacy: true` 와 커서의 `L` 로 구분한다.
+- **정렬은 번호가 아니라 시간순이다.** DB 의 `era`(1 = 지금, 0 = 옛 체인)를 먼저 보고 블록 번호를 본다.
+- **옛 블록은 DB 에 넣지 않는다.** 볼 때마다 25개씩 노드에서 읽는다. 주소별 목록에 필요한 tx 목록만 `legacy_txs` 표에 넣고, 24시간 삭제에서 뺀다.
+- **생성자**는 `clique_getSigner` 로 extraData 의 서명에서 계산한 주소다 (miner 칸은 0x0).
+- **옛 노드가 꺼져도** 지금 체인의 화면은 그대로다. 옛 블록이 올 자리에만 안내가 나온다.
+  옛 tx 는 `legacy_txs` 에 저장된 기본 정보(주소·금액·시각)만 `status: archived` 로 보여준다. 성공 여부와 수수료는 알 수 없다.
+- 옛 tx 의 내부 트랜잭션·상태 탭은 볼 수 없다 (실행 당시의 상태 데이터가 없다).
 
 ### 토큰 홀더 추적 (자동 인식 · `TOKENS`)
 
