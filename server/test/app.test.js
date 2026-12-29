@@ -34,7 +34,7 @@ const fakeStore = {
   latestBlock: (...a) => store.latestBlock(...a),
   coverage: (...a) => (store.coverage ?? (async () => null))(...a),
   listAddressTxs: (...a) => store.listAddressTxs(...a),
-  latestBlocks: (...a) => store.latestBlocks(...a),
+  listBlocks: (...a) => store.listBlocks(...a),
   latestTxs: (...a) => store.latestTxs(...a),
   listBlockTxs: (...a) => store.listBlockTxs(...a),
   stats: (...a) => store.stats(...a),
@@ -514,17 +514,33 @@ test('GET /chain → 설정(CHAIN_NAME, NATIVE_SYMBOL)이 있으면 그 값', as
 
 /* ── 홈 화면용 목록·통계 (DB) ─────────────────────────────────────────────── */
 
-test('GET /blocks, /txs → 최신 목록. limit 기본 10, 최대 25', async () => {
+test('GET /txs → 최신 목록. limit 기본 10, 최대 25', async () => {
   const seen = [];
-  store.latestBlocks = async (n) => { seen.push(['blocks', n]); return [{ number: '9' }]; };
-  store.latestTxs = async (n) => { seen.push(['txs', n]); return [{ hash: TX }]; };
+  store.latestTxs = async (n) => { seen.push(n); return [{ hash: TX }]; };
 
-  assert.deepEqual(await (await get('/api/v1/blocks')).json(), { items: [{ number: '9' }] });
   assert.deepEqual(await (await get('/api/v1/txs?limit=6')).json(), { items: [{ hash: TX }] });
-  assert.deepEqual(seen, [['blocks', 10], ['txs', 6]]);
+  assert.equal((await get('/api/v1/txs')).status, 200);
+  assert.deepEqual(seen, [6, 10]);
 
-  assert.equal((await get('/api/v1/blocks?limit=26')).status, 400);
   assert.equal((await get('/api/v1/txs?limit=0')).status, 400);
+  assert.equal((await get('/api/v1/txs?limit=26')).status, 400);
+});
+
+test('GET /blocks → 최신순 목록 + 다음 커서 + 보관 범위. limit 기본 10, 최대 25', async () => {
+  const seen = [];
+  const coverage = { fromBlock: '1', toBlock: '9', fromTime: 'a', toTime: 'b' };
+  store.listBlocks = async (opts) => { seen.push(opts); return { items: [{ number: '9' }], nextCursor: '9' }; };
+  store.coverage = async () => coverage;
+
+  assert.deepEqual(await (await get('/api/v1/blocks')).json(), { items: [{ number: '9' }], nextCursor: '9', coverage });
+  assert.equal((await get('/api/v1/blocks?limit=25&cursor=345927')).status, 200);
+  assert.deepEqual(seen, [{ limit: 10, before: undefined }, { limit: 25, before: 345927 }]);
+});
+
+test('GET /blocks 의 잘못된 limit·cursor → 400', async () => {
+  for (const q of ['limit=26', 'limit=0', 'cursor=', 'cursor=0', 'cursor=-1', 'cursor=0x10', 'cursor=1-2', 'cursor=1234567890123456']) {
+    assert.equal((await get(`/api/v1/blocks?${q}`)).status, 400, q);
+  }
 });
 
 test('GET /stats → 통계 + 보관 범위', async () => {

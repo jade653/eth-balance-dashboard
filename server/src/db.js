@@ -216,23 +216,27 @@ export function createStore(pool) {
       };
     },
 
-    /** 최신 블록 N개 (홈 화면 "최신 블록") */
-    async latestBlocks(limit) {
+    /** 블록 목록 (최신순, 페이지 단위). before 보다 작은 번호부터. 없으면 최신부터 */
+    async listBlocks({ limit, before }) {
       const { rows } = await pool.query(
         `SELECT number, hash, ts, tx_count, miner, gas_used, gas_limit, base_fee
-           FROM blocks ORDER BY number DESC LIMIT $1`,
-        [limit],
+           FROM blocks WHERE number < $1 ORDER BY number DESC LIMIT $2`,
+        [before ?? '9223372036854775807', limit + 1], // 하나 더 가져와서 "다음 페이지가 있나"를 안다
       );
-      return rows.map((r) => ({
-        number: r.number,
-        hash: r.hash,
-        timestamp: iso(r.ts),
-        txCount: r.tx_count,
-        miner: r.miner,
-        gasUsed: r.gas_used,
-        gasLimit: r.gas_limit,
-        baseFeePerGasWei: r.base_fee,
-      }));
+      const page = rows.slice(0, limit);
+      return {
+        items: page.map((r) => ({
+          number: r.number,
+          hash: r.hash,
+          timestamp: iso(r.ts),
+          txCount: r.tx_count,
+          miner: r.miner,
+          gasUsed: r.gas_used,
+          gasLimit: r.gas_limit,
+          baseFeePerGasWei: r.base_fee,
+        })),
+        nextCursor: rows.length > limit ? page.at(-1).number : null,
+      };
     },
 
     /** 최신 tx N개 (홈 화면 "최신 트랜잭션"). txs_block 색인을 앞에서부터 N개만 읽는다 */

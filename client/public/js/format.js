@@ -49,6 +49,24 @@ export function routeForQuery(raw) {
   return null;
 }
 
+/**
+ * 블록 목록의 페이지 이동 주소. 갈 수 없는 방향은 null (버튼을 끈다).
+ * cursor 는 "이 번호보다 작은 블록부터"라는 뜻이다. 블록 번호는 1씩 이어지므로 앞 페이지도 덧셈으로 구한다.
+ * coverage 는 DB 에 있는 블록 범위 (비어 있으면 null).
+ */
+export function blockPager({ cursor, nextCursor, coverage, limit }) {
+  const at = (c) => `#/blocks?cursor=${c}`;
+  const latest = Number(coverage?.toBlock ?? 0);
+  const onNewest = cursor == null || Number(cursor) > latest;
+  const newer = Number(cursor) + limit;
+  return {
+    newest: onNewest ? null : '#/blocks',
+    newer: onNewest ? null : newer > latest ? '#/blocks' : at(newer),
+    older: nextCursor == null ? null : at(nextCursor),
+    oldest: nextCursor == null || !coverage ? null : at(Number(coverage.fromBlock) + limit),
+  };
+}
+
 /** 0x1234…cdef 처럼 앞뒤만 남긴다. 해시·주소 공용. */
 export function shortHex(hex, keep = 6) {
   if (typeof hex !== 'string' || !hex.startsWith('0x')) return String(hex);

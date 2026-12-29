@@ -51,6 +51,11 @@ export function parseIndexCursor(v) {
   return typeof v === 'string' && /^(0|[1-9]\d{0,5})$/.test(v) ? Number(v) : null;
 }
 
+// 블록 목록의 커서 = 블록 번호 하나 ("이 번호보다 작은 블록부터"). 0 보다 작은 블록은 없으므로 0 은 받지 않는다. 틀리면 null.
+export function parseBlockCursor(v) {
+  return typeof v === 'string' && /^[1-9]\d{0,14}$/.test(v) ? Number(v) : null;
+}
+
 // 페이지 커서 "<블록번호>-<블록 안 순서>" (응답의 nextCursor 를 그대로 돌려받는다). 틀리면 null.
 export function parseCursor(v) {
   const m = typeof v === 'string' && /^(0|[1-9]\d{0,14})-(0|[1-9]\d{0,5})$/.exec(v);

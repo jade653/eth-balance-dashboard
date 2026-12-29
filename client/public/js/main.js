@@ -2,7 +2,8 @@
  * 화면 진입점. 블록 탐색기의 표준 레이아웃을 따른다.
  *
  *   #/                 홈: 검색 배너 · 통계 · 최신 블록 · 최신 트랜잭션
- *   #/blocks           최신 블록 목록          #/block/{번호}     블록 상세 + 블록 안 tx
+ *   #/blocks           블록 목록               #/block/{번호}     블록 상세 + 블록 안 tx
+ *   #/blocks?cursor={번호}  그 번호보다 작은 블록부터 (지난 페이지. 주소에 남아 새로고침·뒤로 가기가 된다)
  *   #/txs              최신 트랜잭션 목록      #/tx/{해시}        트랜잭션 상세
  *   #/address/{주소}   주소: 잔액 · 토큰 보유 · tx 목록   (/tokentxns: 토큰 전송)
  *   #/tokens           추적 중인 토큰 목록     #/token/{주소}     토큰: 개요 · 전송 (/holders: 홀더)
@@ -15,6 +16,7 @@
 import {
   formatInteger, weiToEth, formatUnits, shortHex, routeForQuery, timeAgo, methodLabel, percent, formatGasPrice,
   sharePercent, ratio, formatUtc, giniFromSummary, walletDepth, netTransfers, decodeInput, decodeLog, hexToUtf8, titleCase,
+  blockPager,
 } from './format.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -192,6 +194,7 @@ const ERROR_TEXT = {
   invalid_tx_hash: 'tx 해시 형식이 아닙니다.',
   invalid_address: '주소 형식이 아닙니다.',
   invalid_block_id: '블록 번호 형식이 아닙니다.',
+  invalid_cursor: '페이지 주소가 올바르지 않습니다.',
   not_tracked: '추적 중인 토큰이 아닙니다.',
   trace_unsupported: '이 노드는 트레이스(debug_traceTransaction)를 지원하지 않습니다. debug API 를 연 노드(예: geth --http.api eth,net,web3,debug)를 RPC_HTTP_URL 로 쓰면 보입니다.',
 };
@@ -430,8 +433,18 @@ function statCells(health, stats, blocks) {
 
 /* ── 화면: 목록 ─────────────────────────────────────────────────────────── */
 
-async function blocksView() {
-  const { items } = await api('/blocks?limit=25');
+const BLOCKS_PER_PAGE = 25;
+
+async function blocksView(cursor) {
+  const { items, nextCursor, coverage } = await api(`/blocks?limit=${BLOCKS_PER_PAGE}${cursor ? `&cursor=${cursor}` : ''}`);
+  const to = blockPager({ cursor, nextCursor, coverage, limit: BLOCKS_PER_PAGE });
+  const btn = (text, href) => h('button', { type: 'button', disabled: !href, onclick: () => { location.hash = href; } }, text);
+  const pager = () => h('div', { class: 'pager' },
+    btn('맨 앞', to.newest), btn('‹ 이전', to.newer), btn('다음 ›', to.older), btn('맨 뒤', to.oldest));
+
+  const rangeText = items.length
+    ? `블록 ${formatInteger(items[0].number)} ~ ${formatInteger(items.at(-1).number)} (보관 범위 ${formatInteger(coverage.fromBlock)} ~ ${formatInteger(coverage.toBlock)})`
+    : '표시할 블록이 없습니다. 보관 기간이 지났을 수 있습니다.';
   const table = h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['블록', 'Age', 'Txn', '생성자', '가스 사용', '가스 한도', '기본 수수료'].map((c, i) => h('th', { class: i >= 4 ? 'num' : null }, c)))),
     h('tbody', {}, items.map((b) => h('tr', {},
@@ -444,7 +457,7 @@ async function blocksView() {
       h('td', { class: 'num' }, b.baseFeePerGasWei ? gwei(b.baseFeePerGasWei) : '-'),
     )))));
   return {
-    nodes: [page(pageTitle('블록'), card(null, h('div', { class: 'card-body' }, h('div', { class: 'table-meta' }, `최신 블록 ${items.length}개`), table)))],
+    nodes: [page(pageTitle('블록'), card(null, h('div', { class: 'card-body' }, h('div', { class: 'table-meta' }, h('span', {}, rangeText), pager()), table, h('div', { class: 'table-meta pager-bottom' }, pager()))))],
   };
 }
 
@@ -1129,7 +1142,7 @@ async function addressView(address, sub) {
 const ADDR = '(0x[0-9a-fA-F]{40})';
 const routes = [
   [/^#\/?$/, homeView, 'home'],
-  [/^#\/blocks$/, blocksView, 'blocks'],
+  [/^#\/blocks(?:\?cursor=(\d+))?$/, blocksView, 'blocks'],
   [/^#\/txs$/, txsView, 'txs'],
   [/^#\/tokens$/, tokensView, 'tokens'],
   [/^#\/tx\/(0x[0-9a-fA-F]{64})(?:\/(logs|internal|state|authorizations))?$/, txView, 'txs'],

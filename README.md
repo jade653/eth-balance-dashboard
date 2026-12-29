@@ -120,7 +120,7 @@ cd server && TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres 
 |---|---|---|
 | GET | `/api/v1/health` | 서버·RPC 상태 + 인덱서 범위·지연 |
 | GET | `/api/v1/stats` | 홈 통계: 24시간 tx 수, 평균 블록 시간 (DB) |
-| GET | `/api/v1/blocks?limit=` | 최신 블록 목록 (DB, 최대 25) |
+| GET | `/api/v1/blocks?limit=&cursor=` | 블록 목록 (DB, 최신순, 최대 25). `nextCursor` 로 다음 페이지. `coverage` = DB 에 있는 범위 |
 | GET | `/api/v1/txs?limit=` | 최신 tx 목록 (DB, 최대 25) |
 | GET | `/api/v1/blocks/{number}/txs?limit=&cursor=` | 블록 안의 tx 목록 (DB) |
 | GET | `/api/v1/txs/{hash}` | tx 상세: 성공/실패, 보낸·받는 주소, 금액, 수수료, 블록·시각 |
