@@ -1,4 +1,4 @@
-# ETH Explorer
+# MST Explorer
 
 이더리움 계열 체인의 블록·트랜잭션·주소·토큰을 보는 블록 탐색기다. MST 체인(chainId 7601)에서 쓰고 있다:
 https://mustsem-explorer.mustree.kr
