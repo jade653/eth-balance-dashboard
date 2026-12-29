@@ -430,7 +430,7 @@ test('archivedTransfers: tx 해시·블록 번호로 저장된 토큰 전송을 
   await store.resetAll();
 });
 
-/* ── 옛 체인 (005) ─────────────────────────────────────────────────────── */
+/* ── 이전 체인 (005) ─────────────────────────────────────────────────────── */
 
 const OLD_TOKEN = '0x' + '77'.repeat(20);
 const oldTx = (n, over = {}) => ({
@@ -440,7 +440,7 @@ const oldTx = (n, over = {}) => ({
 const xfer = (blockNumber, logIndex, txHash, amount = '1') => (
   { blockNumber: String(blockNumber), logIndex, txHash, txIndex: 0, from: ZERO, to: A, amount, timestamp: new Date(), method: null });
 
-test('옛 체인 tx: 여러 번 넣어도 같고, 24시간 삭제(prune)·되감기에도 남는다', { skip }, async () => {
+test('이전 체인 tx: 여러 번 넣어도 같고, 24시간 삭제(prune)·되감기에도 남는다', { skip }, async () => {
   await store.resetAll();
   assert.equal(await store.hasLegacyTxs(), false);
   const list = [oldTx(1000), oldTx(2000, { from: B, to: A }), oldTx(3000, { to: null }), oldTx(4000, { from: C, to: D })];
@@ -462,8 +462,8 @@ test('옛 체인 tx: 여러 번 넣어도 같고, 24시간 삭제(prune)·되감
   assert.deepEqual((await store.listLegacyBlockTxs('4001', { limit: 5 })).items, []);
 });
 
-test('주소 목록: 지금 체인 → 옛 체인 순서로, 어떤 페이지 크기로 넘겨도 빠짐·겹침이 없다', { skip }, async () => {
-  // 앞 테스트의 옛 체인 tx 3건(1000·2000·3000번) + 지금 체인 5블록(16~20번). 번호는 옛 체인이 훨씬 크다
+test('주소 목록: 현재 체인 → 이전 체인 순서로, 어떤 페이지 크기로 넘겨도 빠짐·겹침이 없다', { skip }, async () => {
+  // 앞 테스트의 이전 체인 tx 3건(1000·2000·3000번) + 현재 체인 5블록(16~20번). 번호는 이전 체인이 훨씬 크다
   await syncAll(chain({ head: 20, txsOf: () => [{ from: A, to: B, value: '0x1' }] }), { retentionBlocks: 5 });
   const want = ['20', '19', '18', '17', '16', 'L3000', 'L2000', 'L1000'];
   for (const limit of [1, 2, 3, 4, 5, 6, 7, 8, 100]) {
@@ -478,15 +478,15 @@ test('주소 목록: 지금 체인 → 옛 체인 순서로, 어떤 페이지 �
   }
 });
 
-test('토큰 전송: 옛 체인의 것을 표시하면 새 체인의 전송이 (번호가 작아도) 위로 온다. 잔액·건수는 그대로', { skip }, async () => {
+test('토큰 전송: 이전 체인의 것을 표시하면 새 체인의 전송이 (번호가 작아도) 위로 온다. 잔액·건수는 그대로', { skip }, async () => {
   await store.upsertToken({ address: OLD_TOKEN, name: 'Old', symbol: 'OLD', decimals: 0, startBlock: '1000' });
-  // 옛 체인의 전송 2건이 들어 있던 DB (era 가 생기기 전의 모습 = 전부 기본값 1)
+  // 이전 체인의 전송 2건이 들어 있던 DB (era 가 생기기 전의 모습 = 전부 기본값 1)
   await store.applyTokenTransfers(OLD_TOKEN, [xfer(1000, 0, h32('1d', 1000), '70'), xfer(2000, 3, h32('1d', 2000), '30')], '2000');
   const before = [await store.getToken(OLD_TOKEN), await store.tokenBalanceOf(OLD_TOKEN, A)];
   assert.deepEqual(await store.importLegacyTxs([oldTx(1000)]), { added: 0, marked: 2, total: 4 });
   assert.deepEqual([await store.getToken(OLD_TOKEN), await store.tokenBalanceOf(OLD_TOKEN, A)], before);
 
-  // 새 체인의 전송. 둘째 것은 옛 체인의 (블록, 로그 순서)와 똑같은 자리다 — 빠지면 안 된다
+  // 새 체인의 전송. 둘째 것은 이전 체인의 (블록, 로그 순서)와 똑같은 자리다 — 빠지면 안 된다
   await store.applyTokenTransfers(OLD_TOKEN, [xfer(50, 0, h32('2e', 50), '5'), xfer(1000, 0, h32('2e', 1000), '6')], '1000');
   assert.deepEqual(await store.importLegacyTxs([]), { added: 0, marked: 0, total: 4 }); // 새 것은 표시되지 않는다
   assert.equal(await store.tokenBalanceOf(OLD_TOKEN, A), '111');

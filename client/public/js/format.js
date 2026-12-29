@@ -51,22 +51,24 @@ export function routeForQuery(raw) {
 
 /**
  * 블록 목록의 페이지 이동 주소. 갈 수 없는 방향은 null (버튼을 끈다).
- * cursor 는 "이 번호보다 작은 블록부터"라는 뜻이다. 앞에 L 이 붙으면 옛 체인의 번호다.
+ * cursor 는 "이 번호보다 작은 블록부터"라는 뜻이다. 앞에 L 이 붙으면 이전 체인의 번호다.
  *
  * 블록은 1씩 이어지므로 앞 페이지는 덧셈으로 구한다. 다만 새 체인은 0번부터 다시 시작하므로,
  * 두 체인을 한 줄로 세운 자리(pos = 그 커서보다 오래된 블록의 수)로 바꿔서 더한다:
- *   옛 체인 L1 … L(마지막+1) → 1 … 마지막+1,   지금 체인 1, 2, … → 마지막+2, 마지막+3, …
+ *   이전 체인 L1 … L(마지막+1) → 1 … 마지막+1,   현재 체인 1, 2, … → 마지막+2, 마지막+3, …
  *
- * latest 는 목록의 맨 앞 블록 번호 (DB 가 비어 있으면 null). legacyLast 는 옛 체인의 마지막 블록 번호 (없거나 모르면 null).
+ * latest 는 목록의 맨 앞 블록 번호 (DB 가 비어 있으면 null). legacyLast 는 이전 체인의 마지막 블록 번호 (없거나 모르면 null).
  */
 export function blockPager({ cursor, nextCursor, latest, legacyLast = null, limit }) {
   const at = (c) => `#/blocks?cursor=${c}`;
   const older = nextCursor == null ? null : at(nextCursor);
   const oldCount = legacyLast == null ? 0 : legacyLast + 1;
   const inLegacy = String(cursor ?? '').startsWith('L');
-  const oldest = older && at(`${oldCount || inLegacy ? 'L' : ''}${limit}`);
+  // 맨 뒤는 보고 있는 체인의 0번이 있는 페이지. 이미 0번이 보이면 갈 곳이 없다 ("다음"은 이전 체인으로 이어진다)
+  const top = cursor == null ? Number(latest ?? Infinity) + 1 : Number(String(cursor).replace('L', ''));
+  const oldest = older && top > limit ? at(`${inLegacy ? 'L' : ''}${limit}`) : null;
   if (cursor == null) return { newest: null, newer: null, older, oldest };
-  // 길이를 모르면(옛 체인 노드가 꺼져 있음, DB 가 비어 있음) 앞 페이지의 자리를 셈할 수 없다 → 맨 앞으로만
+  // 길이를 모르면(이전 체인 노드가 꺼져 있음, DB 가 비어 있음) 앞 페이지의 자리를 셈할 수 없다 → 맨 앞으로만
   if (inLegacy ? legacyLast == null : latest == null) return { newest: '#/blocks', newer: '#/blocks', older, oldest };
   const total = oldCount + Number(latest ?? 0) + 1;
   const pos = inLegacy ? Number(cursor.slice(1)) : oldCount + Number(cursor);
@@ -74,7 +76,9 @@ export function blockPager({ cursor, nextCursor, latest, legacyLast = null, limi
   const newer = pos + limit;
   const to = newer >= total ? '#/blocks'
     : at(newer <= oldCount ? `L${newer}` : newer - oldCount);
-  return { newest: '#/blocks', newer: to, older, oldest };
+  // 맨 앞도 보고 있는 체인의 마지막 블록부터. 이미 거기면 갈 곳이 없다 ("이전"은 현재 체인으로 이어진다)
+  const newest = !inLegacy ? '#/blocks' : pos >= oldCount ? null : at(`L${oldCount}`);
+  return { newest, newer: to, older, oldest };
 }
 
 /** 0x1234…cdef 처럼 앞뒤만 남긴다. 해시·주소 공용. */

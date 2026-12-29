@@ -1,5 +1,5 @@
 /**
- * 옛 체인(geth · Clique) 조회. 지금 노드에는 없는 옛 블록·tx 를 조회 전용 geth 에서 읽는다.
+ * 이전 체인(geth · Clique) 조회. 지금 노드에는 없는 옛 블록·tx 를 조회 전용 geth 에서 읽는다.
  *
  * 이 노드는 "덤"이다. 꺼져 있거나 느려도 새 체인의 화면은 평소대로 나와야 한다. 그래서
  *   - 대답을 짧게만 기다리고 (index.js 의 timeoutMs)
@@ -16,8 +16,8 @@ const hex = (n) => '0x' + BigInt(n).toString(16);
 export class LegacyUnavailable extends Error {}
 
 /**
- * @param rpc           { call, batch } — 옛 체인 노드
- * @param opts.headHash 옛 체인의 마지막 블록 해시. 주면 노드의 마지막 블록이 이것과 같을 때만 믿는다
+ * @param rpc           { call, batch } — 이전 체인 노드
+ * @param opts.headHash 이전 체인의 마지막 블록 해시. 주면 노드의 마지막 블록이 이것과 같을 때만 믿는다
  *                      (데이터가 되감겼거나 다른 체인에 잘못 연결된 노드를 옛 기록으로 보여주지 않게)
  */
 export function createLegacy(rpc, { headHash = null, retryMs = 10_000, now = Date.now, log = console.error } = {}) {
@@ -26,7 +26,7 @@ export function createLegacy(rpc, { headHash = null, retryMs = 10_000, now = Dat
   let downUntil = 0;
 
   async function guarded(fn) {
-    if (now() < downUntil) throw new LegacyUnavailable('옛 체인 노드 연결 실패 (잠시 후 다시 시도)');
+    if (now() < downUntil) throw new LegacyUnavailable('이전 체인 노드 연결 실패 (잠시 후 다시 시도)');
     try {
       return await fn();
     } catch (err) {
@@ -50,7 +50,7 @@ export function createLegacy(rpc, { headHash = null, retryMs = 10_000, now = Dat
     return { number: Number(number), hash, timestamp };
   }
 
-  /** 옛 체인의 마지막 블록 { number, hash, timestamp } */
+  /** 이전 체인의 마지막 블록 { number, hash, timestamp } */
   async function getHead() {
     if (head) return head;
     checking ??= guarded(checkHead).finally(() => { checking = null; });
@@ -117,7 +117,7 @@ export function createLegacy(rpc, { headHash = null, retryMs = 10_000, now = Dat
 }
 
 /**
- * 옛 체인의 tx 목록 파일(JSON) → legacy_txs 에 넣을 행.
+ * 이전 체인의 tx 목록 파일(JSON) → legacy_txs 에 넣을 행.
  * 파일이 이 체인의 것인지, 값이 온전한지 확인하고 틀리면 던진다 — 반만 맞는 기록을 넣지 않는다.
  */
 export function parseHistory(text, chainId) {

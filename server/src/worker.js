@@ -9,7 +9,7 @@
  *   1. DB 스키마를 최신으로 (migrate)
  *   2. 블록을 따라가며 DB 에 쌓기 (syncOnce 반복)
  *   3. 1시간마다 보관 기간이 지난 블록 지우기 (prune)
- *   4. 옛 체인의 tx 목록 넣기 (LEGACY_HISTORY_FILE, 시작할 때 한 번. 지우지 않는다)
+ *   4. 이전 체인의 tx 목록 넣기 (LEGACY_HISTORY_FILE, 시작할 때 한 번. 지우지 않는다)
  *   5. ERC-20 홀더 모으기 — 체인에서 토큰을 스스로 찾고(자동 인식), 토큰마다 Transfer 를 처음부터 (tokens.js)
  */
 import fs from 'node:fs';
@@ -29,7 +29,7 @@ const RETENTION_HOURS = Number(process.env.RETENTION_HOURS ?? 24);
 const BLOCK_TIME_S = process.env.BLOCK_TIME_S ? Number(process.env.BLOCK_TIME_S) : null;
 // 1 이면 다른 체인의 데이터를 발견했을 때 지우고 새로 시작한다. 기본은 멈추고 알린다.
 const RESET_ON_CHAIN_CHANGE = process.env.RESET_ON_CHAIN_CHANGE === '1';
-// 옛 체인의 tx 목록 파일 (JSON). 비우거나 빈 파일이면 건너뛴다
+// 이전 체인의 tx 목록 파일 (JSON). 비우거나 빈 파일이면 건너뛴다
 const LEGACY_HISTORY_FILE = process.env.LEGACY_HISTORY_FILE || null;
 const BATCH_SIZE = Number(process.env.INDEX_BATCH_SIZE ?? 5);
 const POLL_MS = Number(process.env.POLL_MS ?? 4000);
@@ -165,16 +165,16 @@ async function setupDiscovery(chainId) {
   return { cursor, from: TOKEN_DISCOVERY_FROM, range: null, retryAt: 0, fails: 0, behind: null };
 }
 
-/** 옛 체인의 tx 목록을 DB 에 넣는다. 실패해도 새 체인의 인덱싱은 계속한다 (파일을 고치고 다시 띄우면 된다) */
+/** 이전 체인의 tx 목록을 DB 에 넣는다. 실패해도 새 체인의 인덱싱은 계속한다 (파일을 고치고 다시 띄우면 된다) */
 async function importLegacyHistory(chainId) {
   if (!LEGACY_HISTORY_FILE) return;
   try {
     const text = await fs.promises.readFile(LEGACY_HISTORY_FILE, 'utf8');
     if (!text.trim()) return; // compose 가 기본으로 붙이는 /dev/null
     const r = await store.importLegacyTxs(parseHistory(text, chainId));
-    log(`legacy: 옛 체인의 tx ${r.total}건 (새로 넣음 ${r.added}건, 옛 체인으로 표시한 토큰 전송 ${r.marked}건)`);
+    log(`legacy: 이전 체인의 tx ${r.total}건 (새로 넣음 ${r.added}건, 이전 체인으로 표시한 토큰 전송 ${r.marked}건)`);
   } catch (err) {
-    log(`!! legacy: 옛 체인의 tx 목록을 넣지 못했다: ${err.message}`);
+    log(`!! legacy: 이전 체인의 tx 목록을 넣지 못했다: ${err.message}`);
   }
 }
 
@@ -208,7 +208,7 @@ async function main() {
           process.exit(1);
         }
         if (await store.hasLegacyTxs()) {
-          log('!! RESET_ON_CHAIN_CHANGE=1 이지만 DB 에 옛 체인의 기록이 있어 지우지 않는다. 지운 토큰 기록은 다시 만들 수 없다.');
+          log('!! RESET_ON_CHAIN_CHANGE=1 이지만 DB 에 이전 체인의 기록이 있어 지우지 않는다. 지운 토큰 기록은 다시 만들 수 없다.');
           log('!!   정말 비우려면 DB 를 백업한 뒤 legacy_txs 표를 직접 비우고 다시 띄운다');
           process.exit(1);
         }
@@ -219,7 +219,7 @@ async function main() {
         log(`chainId ${chain.chainId} (${chain.status === 'empty' ? '빈 DB — 새로 시작' : 'DB 와 일치'})`);
       }
 
-      await importLegacyHistory(chain.chainId); // 토큰을 모으기 전에: 옛 체인의 전송을 먼저 구분해 둔다
+      await importLegacyHistory(chain.chainId); // 토큰을 모으기 전에: 이전 체인의 전송을 먼저 구분해 둔다
 
       const measured = BLOCK_TIME_S ?? (await measureBlockTime(rpc));
       const blockTime = measured ?? 12;

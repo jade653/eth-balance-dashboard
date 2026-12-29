@@ -79,7 +79,7 @@ export const routes = [
     // 클라이언트는 이걸 보고 "Ethereum / ETH" 같은 글자를 정한다 — 화면 코드에 체인을 박지 않는다.
     method: 'GET',
     path: /^\/api\/v1\/chain$/,
-    // legacy: 옛 체인 조회를 켰으면 그 마지막 블록 (아직 못 물어봤으면 lastBlock 이 null), 안 켰으면 null.
+    // legacy: 이전 체인 조회를 켰으면 그 마지막 블록 (아직 못 물어봤으면 lastBlock 이 null), 안 켰으면 null.
     handle: async ({ rpc, chain, legacy }) => {
       const chainId = Number(BigInt(await rpc.call('eth_chainId')));
       return [200, {
@@ -146,7 +146,7 @@ export const routes = [
       if (!isTxHash(hash)) return [400, { error: 'invalid_tx_hash' }];
       const tx = await getTx(rpc, hash);
       if (tx) return [200, tx];
-      // 지금 노드에 없다 → 옛 체인의 tx 인가. 그 노드에서 못 읽으면(꺼짐, 조회를 안 켬) DB 에 남은 만큼 보여준다
+      // 지금 노드에 없다 → 이전 체인의 tx 인가. 그 노드에서 못 읽으면(꺼짐, 조회를 안 켬) DB 에 남은 만큼 보여준다
       const saved = await store.legacyTx(hash);
       let unavailable = false;
       if (saved && legacy) {
@@ -179,9 +179,9 @@ export const routes = [
     },
   },
 
-  /* ── 옛 체인 (노드를 바꾸기 전의 블록) ─────────────────────────────── */
+  /* ── 이전 체인 (노드를 바꾸기 전의 블록) ─────────────────────────────── */
   {
-    // 블록 번호가 지금 체인과 겹치므로 경로를 따로 둔다. tx 는 해시가 겹치지 않아 /txs/{hash} 하나로 찾는다
+    // 블록 번호가 현재 체인과 겹치므로 경로를 따로 둔다. tx 는 해시가 겹치지 않아 /txs/{hash} 하나로 찾는다
     method: 'GET',
     path: /^\/api\/v1\/legacy\/blocks\/([^/]+)$/,
     handle: ({ legacy }, [id]) => {
@@ -229,7 +229,7 @@ export const routes = [
         store.hasLegacyTxs(),
       ]);
       // coverage: "DB 에 이 범위만 있다". 목록이 비어 있어도 '없음'이 아니라 '이 기간엔 없음'이다.
-      // legacyTxs: 옛 체인의 tx 목록도 들어 있나 (기간과 상관없이 전부)
+      // legacyTxs: 이전 체인의 tx 목록도 들어 있나 (기간과 상관없이 전부)
       return [200, { address, ...page, coverage, legacyTxs }];
     },
   },
@@ -487,7 +487,7 @@ function sendJson(res, status, body) {
 /**
  * @param deps.rpc   { call, batch }               — 이더리움 노드
  * @param deps.store createStore() 의 결과 (DB)     — 테스트에서는 둘 다 가짜를 넣는다
- * @param deps.legacy createLegacy() 의 결과 (옛 체인 노드). 없으면 옛 체인 조회를 끈다
+ * @param deps.legacy createLegacy() 의 결과 (이전 체인 노드). 없으면 이전 체인 조회를 끈다
  */
 export function createApp({ rpc, store, chain = {}, legacy = null }) {
   const ctx = {

@@ -70,7 +70,7 @@ const methodOf = (input) => (typeof input === 'string' && input.length >= 10 ? i
 /** 체인의 순서. 숫자가 큰 쪽이 최근이라 (era, 블록, 순서) 내림차순이 곧 최신순이다 (005 마이그레이션) */
 const ERA_NOW = 1;
 const ERA_LEGACY = 0;
-/** 페이지 커서. 옛 체인의 위치에는 L 을 붙인다 (validate.js 의 parseCursor 가 읽는다) */
+/** 페이지 커서. 이전 체인의 위치에는 L 을 붙인다 (validate.js 의 parseCursor 가 읽는다) */
 const cursorOf = (era, block, index) => `${era === ERA_LEGACY ? 'L' : ''}${block}-${index}`;
 const FIRST_PAGE = [32767, '9223372036854775807', 2147483647]; // "아주 큰 값"에서 시작 = 최신부터
 
@@ -86,7 +86,7 @@ function txRow(r, addr) {
     valueWei: r.value_wei,
     method: r.method, // 이 칸이 생기기 전(002 이전)에 쌓인 행은 null
   };
-  if (r.era === ERA_LEGACY) item.legacy = true; // 옛 체인의 블록 번호라는 표시
+  if (r.era === ERA_LEGACY) item.legacy = true; // 이전 체인의 블록 번호라는 표시
   if (addr) item.direction = r.from_addr === addr ? (r.to_addr === addr ? 'self' : 'out') : 'in';
   return item;
 }
@@ -108,7 +108,7 @@ export function createStore(pool) {
       );
     },
 
-    /** 인덱서 데이터를 전부 지운다 (체인을 바꿀 때). meta 도 비운다. 옛 체인 기록이 있으면 부르지 않는다 (worker.js) */
+    /** 인덱서 데이터를 전부 지운다 (체인을 바꿀 때). meta 도 비운다. 이전 체인 기록이 있으면 부르지 않는다 (worker.js) */
     async resetAll() {
       await pool.query('TRUNCATE blocks CASCADE');
       await pool.query('TRUNCATE tokens CASCADE');
@@ -199,7 +199,7 @@ export function createStore(pool) {
      *   전부 모은 뒤 정렬하게 된다. 보낸 쪽 색인·받은 쪽 색인에서 각각 "최신 N건"만 꺼내 합치면
      *   주소가 아무리 바빠도 2N 건만 본다.
      *
-     * 지금 체인의 tx(24시간 보관)가 끝나면 옛 체인의 tx(지우지 않음)가 이어진다.
+     * 현재 체인의 tx(24시간 보관)가 끝나면 이전 체인의 tx(지우지 않음)가 이어진다.
      *
      * 페이지 넘기기는 offset 이 아니라 "커서"(마지막으로 본 블록·순서) 기준이다.
      *   offset 1000 은 앞의 1000건을 매번 세어 버리고, 그 사이 새 tx 가 들어오면 목록이 밀린다.
@@ -207,7 +207,7 @@ export function createStore(pool) {
     async listAddressTxs(address, { limit, before }) {
       const addr = address.toLowerCase();
       const [era, bBlock, bIndex] = before ?? FIRST_PAGE;
-      // 한 표(지금 체인 txs / 옛 체인 legacy_txs)에서 최신순 n 건
+      // 한 표(현재 체인 txs / 이전 체인 legacy_txs)에서 최신순 n 건
       const newest = async (table, tableEra, n, block, index) => {
         const { rows } = await pool.query(
           `SELECT ${TX_COLS} FROM (
@@ -223,7 +223,7 @@ export function createStore(pool) {
         return rows.map((r) => ({ ...r, era: tableEra }));
       };
 
-      // 하나 더 가져와서 "다음 페이지가 있나"를 안다. 지금 체인의 것이 모자라면 옛 체인의 것으로 잇는다
+      // 하나 더 가져와서 "다음 페이지가 있나"를 안다. 현재 체인의 것이 모자라면 이전 체인의 것으로 잇는다
       const rows = era === ERA_LEGACY ? [] : await newest('txs', ERA_NOW, limit + 1, bBlock, bIndex);
       if (rows.length <= limit) {
         const [, block, index] = era === ERA_LEGACY ? before : FIRST_PAGE;
@@ -284,10 +284,10 @@ export function createStore(pool) {
       };
     },
 
-    /* ── 옛 체인 ────────────────────────────────────────────────────── */
+    /* ── 이전 체인 ────────────────────────────────────────────────────── */
 
     /**
-     * 옛 체인의 tx 를 넣고, 그 tx 에서 나온 토큰 전송을 "옛 체인의 것"으로 표시한다. 여러 번 불러도 결과가 같다.
+     * 이전 체인의 tx 를 넣고, 그 tx 에서 나온 토큰 전송을 "이전 체인의 것"으로 표시한다. 여러 번 불러도 결과가 같다.
      * 잔액(token_balances)과 전송 수는 건드리지 않는다 — 전송은 그대로이고 표시만 붙는다.
      */
     async importLegacyTxs(list) {
@@ -318,19 +318,19 @@ export function createStore(pool) {
       }
     },
 
-    /** 옛 체인의 기록이 있나. 있으면 resetAll 을 하면 안 된다 — 지운 토큰 기록을 다시 만들 수 없다 */
+    /** 이전 체인의 기록이 있나. 있으면 resetAll 을 하면 안 된다 — 지운 토큰 기록을 다시 만들 수 없다 */
     async hasLegacyTxs() {
       const { rows } = await pool.query('SELECT EXISTS (SELECT 1 FROM legacy_txs) AS yes');
       return rows[0].yes;
     },
 
-    /** 옛 체인의 tx 요약 (몇 번 블록에 있는지 포함). 모르는 해시면 null */
+    /** 이전 체인의 tx 요약 (몇 번 블록에 있는지 포함). 모르는 해시면 null */
     async legacyTx(hash) {
       const { rows } = await pool.query(`SELECT ${TX_COLS} FROM legacy_txs WHERE hash = $1`, [hash.toLowerCase()]);
       return rows[0] ? txRow({ ...rows[0], era: ERA_LEGACY }) : null;
     },
 
-    /** 옛 체인 블록 안의 tx (블록 화면의 표) */
+    /** 이전 체인 블록 안의 tx (블록 화면의 표) */
     async listLegacyBlockTxs(number, { limit, before }) {
       const { rows } = await pool.query(
         `SELECT ${TX_COLS} FROM legacy_txs WHERE block_number = $1 AND tx_index < $2 ORDER BY tx_index DESC LIMIT $3`,
@@ -547,7 +547,7 @@ export function createStore(pool) {
     },
 
     /**
-     * 토큰 전송 목록 (최신순, 커서 = "블록-로그순서"). 옛 체인의 전송은 지금 체인의 것 뒤에 온다.
+     * 토큰 전송 목록 (최신순, 커서 = "블록-로그순서"). 이전 체인의 전송은 현재 체인의 것 뒤에 온다.
      *   token  만 주면: 그 토큰의 전체 전송
      *   holder 만 주면: 그 주소가 보내거나 받은, 추적 중인 모든 토큰의 전송 (주소 페이지)
      *   둘 다 주면    : 그 토큰에서 그 주소의 전송 (토큰 페이지의 홀더 거르기)
@@ -630,7 +630,7 @@ function transferRow(r) {
     to: r.to_addr,
     amount: r.amount,
     method: r.method,
-    ...(r.era === ERA_LEGACY && { legacy: true }), // 옛 체인의 블록 번호라는 표시
+    ...(r.era === ERA_LEGACY && { legacy: true }), // 이전 체인의 블록 번호라는 표시
   };
 }
 

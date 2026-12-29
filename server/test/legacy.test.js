@@ -1,6 +1,6 @@
 /**
- * 옛 체인 조회 (legacy.js · blocklist.js · /legacy/*). 두 노드 모두 가짜 응답을 쓴다.
- * 지금 체인: 0 ~ 99번, DB 에는 90 ~ 99번만.  옛 체인: 0 ~ 1000번.
+ * 이전 체인 조회 (legacy.js · blocklist.js · /legacy/*). 두 노드 모두 가짜 응답을 쓴다.
+ * 현재 체인: 0 ~ 99번, DB 에는 90 ~ 99번만.  이전 체인: 0 ~ 1000번.
  */
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -104,7 +104,7 @@ beforeEach(() => {
 
 /* ── 커서 ───────────────────────────────────────────────────────────────── */
 
-test('커서: L 이 붙으면 옛 체인의 블록 번호다', () => {
+test('커서: L 이 붙으면 이전 체인의 블록 번호다', () => {
   assert.deepEqual(parseBlockCursor('25'), { legacy: false, before: 25 });
   assert.deepEqual(parseBlockCursor('L25'), { legacy: true, before: 25 });
   assert.deepEqual(parseCursor('17-3'), [1, '17', 3]);
@@ -146,14 +146,14 @@ test('끝까지 넘기면 두 체인의 모든 블록이 빠짐·겹침 없이 �
   }
 });
 
-test('지금 체인의 0번에서 페이지가 딱 끝나면 다음은 옛 체인의 마지막 블록', async () => {
+test('현재 체인의 0번에서 페이지가 딱 끝나면 다음은 이전 체인의 마지막 블록', async () => {
   const [, page] = await get('/blocks?limit=10&cursor=10');
   assert.equal(page.items.at(-1).number, '0');
   assert.equal(page.nextCursor, 'L1001');
   assert.deepEqual(numbers((await get('/blocks?limit=2&cursor=L1001'))[1]), ['L1000', 'L999']);
 });
 
-test('제네시스 블록의 시각은 1970년이 아니라 null, 옛 체인의 생성자는 서명에서 (0번은 없음)', async () => {
+test('제네시스 블록의 시각은 1970년이 아니라 null, 이전 체인의 생성자는 서명에서 (0번은 없음)', async () => {
   const [, page] = await get('/blocks?limit=2&cursor=L2');
   assert.deepEqual(page.items.map((b) => [b.number, b.timestamp === null, b.miner]), [['1', false, SIGNER], ['0', true, null]]);
   assert.equal(page.nextCursor, null);
@@ -161,7 +161,7 @@ test('제네시스 블록의 시각은 1970년이 아니라 null, 옛 체인의 
   assert.equal((await get('/blocks/0'))[1].parentHash, '0x' + '0'.repeat(64)); // 부모 해시는 그대로
 });
 
-test('옛 체인 노드가 꺼져도 지금 체인의 블록은 나온다', async () => {
+test('이전 체인 노드가 꺼져도 현재 체인의 블록은 나온다', async () => {
   oldDown = true;
   const [status, page] = await get('/blocks?limit=10&cursor=5');
   assert.equal(status, 200);
@@ -171,7 +171,7 @@ test('옛 체인 노드가 꺼져도 지금 체인의 블록은 나온다', asyn
   assert.deepEqual((await get('/blocks?limit=5&cursor=L10'))[1], { items: [], nextCursor: null, coverage, legacyUnavailable: true });
 });
 
-test('옛 체인을 켜지 않으면 지금 체인의 0번에서 끝난다', async () => {
+test('이전 체인을 켜지 않으면 현재 체인의 0번에서 끝난다', async () => {
   app = createApp({ rpc: nowNode, store });
   const [, page] = await get('/blocks?limit=10&cursor=5');
   assert.deepEqual([page.items.length, page.nextCursor, page.legacyUnavailable], [5, null, undefined]);
@@ -181,7 +181,7 @@ test('옛 체인을 켜지 않으면 지금 체인의 0번에서 끝난다', asy
   assert.equal((await get('/chain'))[1].legacy, null);
 });
 
-test('지금 노드에 오래된 블록이 없어도 옛 체인으로 건너뛰지 않는다', async () => {
+test('지금 노드에 오래된 블록이 없어도 이전 체인으로 건너뛰지 않는다', async () => {
   nowPruned = 50;
   const [, half] = await get('/blocks?limit=5&cursor=53');
   assert.deepEqual([numbers(half), half.nextCursor], [['52', '51'], '48']);
@@ -220,7 +220,7 @@ test('GET /legacy/blocks/{n}/txs 는 DB 에서. 노드가 꺼져도 나온다', 
   assert.equal((await get('/legacy/blocks/5/txs?cursor=x'))[0], 400);
 });
 
-test('GET /txs/{hash}: 지금 노드에 없으면 옛 체인에서 블록 번호로 찾는다', async () => {
+test('GET /txs/{hash}: 지금 노드에 없으면 이전 체인에서 블록 번호로 찾는다', async () => {
   const [status, t] = await get(`/txs/${OLD_TX}`);
   assert.equal(status, 200);
   assert.deepEqual([t.legacy, t.blockNumber, t.nonce, t.gasPriceWei, t.feeWei, t.status, t.position],
@@ -230,7 +230,7 @@ test('GET /txs/{hash}: 지금 노드에 없으면 옛 체인에서 블록 번호
   assert.equal((await get('/txs/0x' + 'ee'.repeat(32)))[0], 404);
 });
 
-test('옛 체인 노드가 꺼진 상세 조회 → 503 legacy_unavailable (주소는 숨긴다). tx 는 DB 에 남은 만큼', async () => {
+test('이전 체인 노드가 꺼진 상세 조회 → 503 legacy_unavailable (주소는 숨긴다). tx 는 DB 에 남은 만큼', async () => {
   oldDown = true;
   assert.deepEqual(await get('/legacy/blocks/500'), [503, { error: 'legacy_unavailable' }]);
   assert.equal((await get('/blocks/50'))[0], 200);
@@ -247,7 +247,7 @@ test('지금 노드가 꺼진 것은 rpc_unavailable 그대로', async () => {
 
 /* ── 노드 상태 ──────────────────────────────────────────────────────────── */
 
-test('GET /chain: 옛 체인의 마지막 블록. 노드가 꺼져 있어도 기다리지 않고 null', async () => {
+test('GET /chain: 이전 체인의 마지막 블록. 노드가 꺼져 있어도 기다리지 않고 null', async () => {
   await get('/legacy/blocks/1');
   assert.deepEqual((await get('/chain'))[1].legacy, { lastBlock: 1000, lastHash: HEAD_HASH, lastTime: new Date(1_700_001_000_000).toISOString() });
   oldDown = true;

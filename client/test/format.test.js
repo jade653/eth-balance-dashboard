@@ -107,8 +107,8 @@ test('blockPager: 최신에 닿으면 cursor 없는 주소로, 마지막 페이�
   assert.deepEqual(blockPager({ nextCursor: null, latest: null, limit: 25 }), { newest: null, newer: null, older: null, oldest: null });
 });
 
-test('blockPager: 옛 체인까지 끝까지 갔다가 "이전"으로 돌아와도 같은 페이지들을 지난다', () => {
-  // 지금 체인 0~59, 옛 체인 0~99. 한 줄로 세운 자리로 서버의 nextCursor 를 흉내낸다
+test('blockPager: 이전 체인까지 끝까지 갔다가 "이전"으로 돌아와도 같은 페이지들을 지난다', () => {
+  // 현재 체인 0~59, 이전 체인 0~99. 한 줄로 세운 자리로 서버의 nextCursor 를 흉내낸다
   const [latest, legacyLast, limit] = [59, 99, 25];
   const cursorAt = (pos) => (pos <= 0 ? null : pos <= 100 ? `L${pos}` : String(pos - 100));
   const pages = [];
@@ -119,15 +119,36 @@ test('blockPager: 옛 체인까지 끝까지 갔다가 "이전"으로 돌아와�
     const to = blockPager({ ...p, latest, legacyLast, limit });
     assert.equal(to.newer, i === 0 ? null : hash(pages[i - 1].cursor), `newer ${p.cursor}`);
     assert.equal(to.older, i === pages.length - 1 ? null : hash(pages[i + 1].cursor), `older ${p.cursor}`);
-    assert.equal(to.oldest, i === pages.length - 1 ? null : '#/blocks?cursor=L25');
   });
 });
 
-test('blockPager: 옛 체인의 길이를 모르면 앞으로는 맨 앞 페이지로만', () => {
-  for (const cursor of ['L50', 'L15678291']) { // 실제로는 옛 번호가 지금 체인의 길이보다 훨씬 크다
+test('blockPager: 맨 뒤는 보고 있는 체인의 0번이 있는 페이지다', () => {
+  const oldest = (cursor, nextCursor, latest = '1100') => blockPager({ cursor, nextCursor, latest, legacyLast: 99, limit: 25 }).oldest;
+  assert.equal(oldest(undefined, '1076'), '#/blocks?cursor=25');
+  assert.equal(oldest('1051', '1026'), '#/blocks?cursor=25');
+  assert.equal(oldest('26', '1'), '#/blocks?cursor=25');
+  assert.equal(oldest('25', 'L100'), null); // 현재 체인의 0번이 보인다. "다음"은 이전 체인으로 이어진다
+  assert.equal(oldest('10', 'L85'), null);  // 두 체인이 섞인 페이지
+  assert.equal(oldest(undefined, 'L90', '14'), null); // 현재 체인이 한 페이지보다 짧다
+  assert.equal(oldest('L100', 'L75'), '#/blocks?cursor=L25');
+  assert.equal(oldest('L25', null), null);
+});
+
+test('blockPager: 맨 앞은 보고 있는 체인의 마지막 블록부터다', () => {
+  const at = (cursor, nextCursor) => blockPager({ cursor, nextCursor, latest: '1100', legacyLast: 99, limit: 25 });
+  assert.equal(at('1051', '1026').newest, '#/blocks');
+  assert.equal(at('10', 'L85').newest, '#/blocks'); // 두 체인이 섞인 페이지는 현재 체인으로 본다
+  assert.equal(at('L50', 'L25').newest, '#/blocks?cursor=L100');
+  assert.equal(at('L25', null).newest, '#/blocks?cursor=L100');
+  assert.equal(at('L100', 'L75').newest, null);
+  assert.equal(at('L100', 'L75').newer, '#/blocks?cursor=25'); // "이전"은 현재 체인으로 이어진다
+});
+
+test('blockPager: 이전 체인의 길이를 모르면 앞으로는 맨 앞 페이지로만', () => {
+  for (const cursor of ['L50', 'L15678291']) { // 실제로는 옛 번호가 현재 체인의 길이보다 훨씬 크다
     const to = blockPager({ cursor, nextCursor: null, latest: '59', legacyLast: null, limit: 25 });
     assert.deepEqual([to.newest, to.newer], ['#/blocks', '#/blocks'], cursor);
   }
-  const empty = blockPager({ cursor: '500', nextCursor: '475', latest: null, limit: 25 }); // 지금 체인의 길이를 모를 때도 같다
+  const empty = blockPager({ cursor: '500', nextCursor: '475', latest: null, limit: 25 }); // 현재 체인의 길이를 모를 때도 같다
   assert.deepEqual([empty.newest, empty.newer], ['#/blocks', '#/blocks']);
 });

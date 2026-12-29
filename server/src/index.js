@@ -34,7 +34,7 @@ const chain = {
   symbol: process.env.NATIVE_SYMBOL || undefined,
 };
 
-// 옛 체인 조회 (선택). 비우면 꺼진다. 덤이므로 짧게만 기다린다 — RpcClient 가 한 번 더 시도하므로 최대 두 배
+// 이전 체인 조회 (선택). 비우면 꺼진다. 덤이므로 짧게만 기다린다 — RpcClient 가 한 번 더 시도하므로 최대 두 배
 const legacy = process.env.LEGACY_RPC_URL
   ? createLegacy(new RpcClient(process.env.LEGACY_RPC_URL, { timeoutMs: 1_500 }), { headHash: process.env.LEGACY_HEAD_HASH || null })
   : null;

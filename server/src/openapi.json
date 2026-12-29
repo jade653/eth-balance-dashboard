@@ -292,7 +292,7 @@
           "rpc",
           "db"
         ],
-        "description": "노드에 직접 묻기 때문에 보관 기간과 상관없이 조회됩니다. 토큰 송금 tx의 to는 토큰 컨트랙트이고, 실제로 토큰을 받은 주소는 tokenTransfers에 있습니다. tokenTransfers는 receipt의 Transfer 이벤트 로그에서 뽑으므로 실패한 tx는 비어 있습니다. 아직 블록에 들어가지 않은 tx는 status가 pending이고 PendingTx 모양으로 옵니다. 노드에 없지만 저장된 토큰 전송이 있으면 status가 archived이고 ArchivedTx 모양으로 옵니다. 옛 체인의 tx도 같은 모양으로 찾아 주며 legacy가 true입니다.",
+        "description": "노드에 직접 묻기 때문에 보관 기간과 상관없이 조회됩니다. 토큰 송금 tx의 to는 토큰 컨트랙트이고, 실제로 토큰을 받은 주소는 tokenTransfers에 있습니다. tokenTransfers는 receipt의 Transfer 이벤트 로그에서 뽑으므로 실패한 tx는 비어 있습니다. 아직 블록에 들어가지 않은 tx는 status가 pending이고 PendingTx 모양으로 옵니다. 노드에 없지만 저장된 토큰 전송이 있으면 status가 archived이고 ArchivedTx 모양으로 옵니다. 이전 체인의 tx도 같은 모양으로 찾아 주며 legacy가 true입니다.",
         "parameters": [
           {
             "name": "hash",
@@ -698,7 +698,7 @@
           "db",
           "rpc"
         ],
-        "description": "최신순으로 줍니다. 최근 24시간은 DB에서, 그보다 오래된 블록은 노드에서 읽어 0번까지 이어집니다. 옛 체인 조회를 켠 서버는 그 뒤로 옛 체인의 마지막 블록부터 0번까지 이어지고, 그 블록에는 legacy가 true로 붙습니다. coverage는 지금 DB에 있는 범위입니다.",
+        "description": "최신순으로 줍니다. 최근 24시간은 DB에서, 그보다 오래된 블록은 노드에서 읽어 0번까지 이어집니다. 이전 체인 조회를 켠 서버는 그 뒤로 이전 체인의 마지막 블록부터 0번까지 이어지고, 그 블록에는 legacy가 true로 붙습니다. coverage는 지금 DB에 있는 범위입니다.",
         "parameters": [
           {
             "name": "limit",
@@ -716,7 +716,7 @@
             "name": "cursor",
             "in": "query",
             "required": false,
-            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 이 번호보다 작은 블록부터 줍니다. L이 붙으면 옛 체인의 번호입니다",
+            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 이 번호보다 작은 블록부터 줍니다. L이 붙으면 이전 체인의 번호입니다",
             "schema": {
               "type": "string",
               "pattern": "^L?[1-9]\\d{0,14}$"
@@ -1045,17 +1045,17 @@
           "블록"
         ],
         "operationId": "getLegacyBlock",
-        "summary": "옛 체인의 블록 상세",
+        "summary": "이전 체인의 블록 상세",
         "x-source": [
           "legacy-rpc"
         ],
-        "description": "노드를 바꾸기 전 체인의 블록입니다. 지금 체인과 번호가 겹쳐서 경로가 따로 있습니다. miner는 블록 헤더의 Clique 서명에서 계산한 서명자입니다. 옛 체인 조회를 켜지 않은 서버에서는 항상 404입니다.",
+        "description": "노드를 바꾸기 전 체인의 블록입니다. 현재 체인과 번호가 겹쳐서 경로가 따로 있습니다. miner는 블록 헤더의 Clique 서명에서 계산한 서명자입니다. 이전 체인 조회를 켜지 않은 서버에서는 항상 404입니다.",
         "parameters": [
           {
             "name": "number",
             "in": "path",
             "required": true,
-            "description": "옛 체인의 블록 번호(10진수). latest는 받지 않습니다",
+            "description": "이전 체인의 블록 번호(10진수). latest는 받지 않습니다",
             "schema": {
               "type": "string",
               "pattern": "^(0|[1-9]\\d{0,14})$"
@@ -1109,7 +1109,7 @@
             }
           },
           "503": {
-            "description": "옛 체인 노드에 닿지 못함",
+            "description": "이전 체인 노드에 닿지 못함",
             "content": {
               "application/json": {
                 "schema": {
@@ -1134,17 +1134,17 @@
           "블록"
         ],
         "operationId": "listLegacyBlockTxs",
-        "summary": "옛 체인 블록 안의 트랜잭션 목록",
+        "summary": "이전 체인 블록 안의 트랜잭션 목록",
         "x-source": [
           "db"
         ],
-        "description": "블록 안 순서의 역순으로 줍니다. 옛 체인의 tx는 DB에 모두 저장돼 있어 옛 체인 노드가 꺼져 있어도 나옵니다.",
+        "description": "블록 안 순서의 역순으로 줍니다. 이전 체인의 tx는 DB에 모두 저장돼 있어 이전 체인 노드가 꺼져 있어도 나옵니다.",
         "parameters": [
           {
             "name": "number",
             "in": "path",
             "required": true,
-            "description": "옛 체인의 블록 번호(10진수). latest는 받지 않습니다",
+            "description": "이전 체인의 블록 번호(10진수). latest는 받지 않습니다",
             "schema": {
               "type": "string",
               "pattern": "^(0|[1-9]\\d{0,14})$"
@@ -1321,7 +1321,7 @@
         "x-source": [
           "db"
         ],
-        "description": "JSON-RPC에는 없는 기능이라 인덱서가 쌓은 DB에서 읽습니다. 이 주소가 보냈거나 받은(to) tx가 나오고, direction이 이 주소 기준 방향입니다. 목록이 비어 있으면 coverage 기간 안에 없다는 뜻입니다. 토큰 수신은 /token-transfers에 있습니다. 옛 체인의 tx는 기간 제한 없이 지금 체인의 tx 뒤에 이어집니다(legacy: true).",
+        "description": "JSON-RPC에는 없는 기능이라 인덱서가 쌓은 DB에서 읽습니다. 이 주소가 보냈거나 받은(to) tx가 나오고, direction이 이 주소 기준 방향입니다. 목록이 비어 있으면 coverage 기간 안에 없다는 뜻입니다. 토큰 수신은 /token-transfers에 있습니다. 이전 체인의 tx는 기간 제한 없이 현재 체인의 tx 뒤에 이어집니다(legacy: true).",
         "parameters": [
           {
             "name": "address",
@@ -1350,7 +1350,7 @@
             "name": "cursor",
             "in": "query",
             "required": false,
-            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 형식: <블록 번호>-<블록 안 순서>. 옛 체인의 위치면 앞에 L이 붙습니다",
+            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 형식: <블록 번호>-<블록 안 순서>. 이전 체인의 위치면 앞에 L이 붙습니다",
             "schema": {
               "type": "string",
               "pattern": "^L?(0|[1-9]\\d{0,14})-(0|[1-9]\\d{0,5})$"
@@ -1561,7 +1561,7 @@
             "name": "cursor",
             "in": "query",
             "required": false,
-            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 형식: <블록 번호>-<블록 안 순서>. 옛 체인의 위치면 앞에 L이 붙습니다",
+            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 형식: <블록 번호>-<블록 안 순서>. 이전 체인의 위치면 앞에 L이 붙습니다",
             "schema": {
               "type": "string",
               "pattern": "^L?(0|[1-9]\\d{0,14})-(0|[1-9]\\d{0,5})$"
@@ -2211,7 +2211,7 @@
             "name": "cursor",
             "in": "query",
             "required": false,
-            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 형식: <블록 번호>-<블록 안 순서>. 옛 체인의 위치면 앞에 L이 붙습니다",
+            "description": "앞 응답의 nextCursor를 그대로 넘깁니다. 형식: <블록 번호>-<블록 안 순서>. 이전 체인의 위치면 앞에 L이 붙습니다",
             "schema": {
               "type": "string",
               "pattern": "^L?(0|[1-9]\\d{0,14})-(0|[1-9]\\d{0,5})$"
@@ -2470,7 +2470,7 @@
           "legacy": {
             "type": "object",
             "nullable": true,
-            "description": "옛 체인(노드 교체 전)의 마지막 블록. 옛 체인 조회를 켜지 않은 서버면 null, 켰지만 그 노드가 아직 대답하지 않았으면 안의 값이 null",
+            "description": "이전 체인(노드 교체 전)의 마지막 블록. 이전 체인 조회를 켜지 않은 서버면 null, 켰지만 그 노드가 아직 대답하지 않았으면 안의 값이 null",
             "properties": {
               "lastBlock": {
                 "type": "integer",
@@ -2561,7 +2561,7 @@
           },
           "legacy": {
             "type": "boolean",
-            "description": "true면 옛 체인(노드 교체 전)의 기록이고, blockNumber도 옛 체인의 번호. 지금 체인의 것이면 이 칸이 없음"
+            "description": "true면 이전 체인(노드 교체 전)의 기록이고, blockNumber도 이전 체인의 번호. 현재 체인의 것이면 이 칸이 없음"
           }
         }
       },
@@ -2745,7 +2745,7 @@
           },
           "legacy": {
             "type": "boolean",
-            "description": "true면 옛 체인(노드 교체 전)의 기록이고, blockNumber도 옛 체인의 번호. 지금 체인의 것이면 이 칸이 없음"
+            "description": "true면 이전 체인(노드 교체 전)의 기록이고, blockNumber도 이전 체인의 번호. 현재 체인의 것이면 이 칸이 없음"
           }
         }
       },
@@ -3050,7 +3050,7 @@
           "miner": {
             "type": "string",
             "nullable": true,
-            "description": "블록 생성자. 옛 체인(Clique) 블록은 extraData의 서명에서 계산한 서명자이고, 0번은 서명이 없어 null"
+            "description": "블록 생성자. 이전 체인(Clique) 블록은 extraData의 서명에서 계산한 서명자이고, 0번은 서명이 없어 null"
           },
           "gasUsed": {
             "type": "string",
@@ -3069,7 +3069,7 @@
           },
           "legacy": {
             "type": "boolean",
-            "description": "true면 옛 체인의 블록. 지금 체인이면 이 칸이 없음"
+            "description": "true면 이전 체인의 블록. 현재 체인이면 이 칸이 없음"
           }
         }
       },
@@ -3085,14 +3085,14 @@
           "nextCursor": {
             "type": "string",
             "nullable": true,
-            "description": "다음 페이지 cursor. 옛 체인의 위치면 앞에 L이 붙는다. 옛 체인의 0번까지 왔으면 null"
+            "description": "다음 페이지 cursor. 이전 체인의 위치면 앞에 L이 붙는다. 이전 체인의 0번까지 왔으면 null"
           },
           "coverage": {
             "$ref": "#/components/schemas/Coverage"
           },
           "legacyUnavailable": {
             "type": "boolean",
-            "description": "옛 체인의 블록이 올 자리인데 그 노드에 닿지 못하면 true. 지금 체인의 블록은 그대로 준다"
+            "description": "이전 체인의 블록이 올 자리인데 그 노드에 닿지 못하면 true. 현재 체인의 블록은 그대로 준다"
           }
         }
       },
@@ -3119,7 +3119,7 @@
           "miner": {
             "type": "string",
             "nullable": true,
-            "description": "블록 생성자. 옛 체인(Clique) 블록은 extraData의 서명에서 계산한 서명자이고, 0번은 서명이 없어 null"
+            "description": "블록 생성자. 이전 체인(Clique) 블록은 extraData의 서명에서 계산한 서명자이고, 0번은 서명이 없어 null"
           },
           "gasUsed": {
             "type": "string",
@@ -3146,11 +3146,11 @@
           },
           "legacy": {
             "type": "boolean",
-            "description": "true면 옛 체인의 블록. 지금 체인이면 이 칸이 없음"
+            "description": "true면 이전 체인의 블록. 현재 체인이면 이 칸이 없음"
           },
           "isLast": {
             "type": "boolean",
-            "description": "옛 체인의 블록일 때만. 옛 체인의 마지막 블록이면 true (다음은 지금 체인의 0번)"
+            "description": "이전 체인의 블록일 때만. 이전 체인의 마지막 블록이면 true (다음은 현재 체인의 0번)"
           }
         }
       },
@@ -3232,7 +3232,7 @@
           },
           "legacyTxs": {
             "type": "boolean",
-            "description": "옛 체인의 tx 목록도 들어 있으면 true (보관 기간과 상관없이 전부)"
+            "description": "이전 체인의 tx 목록도 들어 있으면 true (보관 기간과 상관없이 전부)"
           }
         }
       },
@@ -3338,7 +3338,7 @@
           },
           "legacy": {
             "type": "boolean",
-            "description": "true면 옛 체인(노드 교체 전)의 기록이고, blockNumber도 옛 체인의 번호. 지금 체인의 것이면 이 칸이 없음"
+            "description": "true면 이전 체인(노드 교체 전)의 기록이고, blockNumber도 이전 체인의 번호. 현재 체인의 것이면 이 칸이 없음"
           }
         }
       },
@@ -3649,16 +3649,16 @@
           },
           "from": {
             "type": "string",
-            "description": "옛 체인의 tx 목록에 있을 때만"
+            "description": "이전 체인의 tx 목록에 있을 때만"
           },
           "to": {
             "type": "string",
-            "description": "옛 체인의 tx 목록에 있을 때만. 컨트랙트 생성이면 null",
+            "description": "이전 체인의 tx 목록에 있을 때만. 컨트랙트 생성이면 null",
             "nullable": true
           },
           "valueWei": {
             "type": "string",
-            "description": "옛 체인의 tx 목록에 있을 때만",
+            "description": "이전 체인의 tx 목록에 있을 때만",
             "format": "decimal"
           },
           "transfers": {
@@ -3669,7 +3669,7 @@
           },
           "legacyUnavailable": {
             "type": "boolean",
-            "description": "옛 체인 노드가 대답하지 않아 저장된 만큼만 준 것이면 true"
+            "description": "이전 체인 노드가 대답하지 않아 저장된 만큼만 준 것이면 true"
           }
         }
       },
