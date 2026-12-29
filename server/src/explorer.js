@@ -17,8 +17,8 @@ export { decodeAbiString } from './tokens.js';
 /** "0x1b4" → "436". null/undefined 는 그대로 null. */
 const dec = (hex) => (hex == null ? null : BigInt(hex).toString());
 
-/** unix 초(16진수) → ISO 시각 문자열 */
-const isoTime = (hex) => new Date(Number(BigInt(hex)) * 1000).toISOString();
+/** unix 초(16진수) → ISO 시각 문자열. 0 은 "1970년"이 아니라 시각을 안 적은 것이다 (제네시스 블록) → null */
+const isoTime = (hex) => (BigInt(hex) === 0n ? null : new Date(Number(BigInt(hex)) * 1000).toISOString());
 
 /** 32바이트 topic → 주소 (앞 12바이트는 0 패딩) */
 const topicAddr = (topic) => '0x' + topic.slice(26).toLowerCase();
@@ -71,7 +71,14 @@ export async function getTx(rpc, hash) {
     { method: 'eth_getTransactionReceipt', params: [hash] },
   ]);
   if (!tx) return null;
+  return describeTx(rpc, { tx, receipt });
+}
 
+/**
+ * 노드가 준 tx·영수증 → API 응답 모양.
+ * block 을 주면 다시 묻지 않는다. 토큰 이름·컨트랙트 여부는 rpc 의 "지금" 상태에서 읽는다.
+ */
+export async function describeTx(rpc, { tx, receipt, block: known }) {
   const common = {
     hash: tx.hash,
     from: tx.from,
@@ -101,7 +108,7 @@ export async function getTx(rpc, hash) {
   // 토큰 메타는 로그를 남긴 컨트랙트 + 호출한 컨트랙트(to) 에 대해 묻는다. 토큰이 아니면 전부 null 로 온다.
   const metaTargets = [...new Set([...receipt.logs.map((l) => l.address.toLowerCase()), ...(tx.to ? [tx.to.toLowerCase()] : [])])];
   const [block, meta, contracts] = await Promise.all([
-    rpc.call('eth_getBlockByNumber', [tx.blockNumber, false]),
+    known ?? rpc.call('eth_getBlockByNumber', [tx.blockNumber, false]),
     tokenMeta(rpc, metaTargets),
     contractsAmong(rpc, [tx.from, tx.to, ...transfers.flatMap((x) => [x.from, x.to])]),
   ]);
@@ -232,20 +239,33 @@ export async function getBlock(rpc, id) {
   const tag = id === 'latest' ? 'latest' : '0x' + BigInt(id).toString(16);
   // false = tx 본문 대신 해시 목록만. 본문까지 받으면 메인넷 블록 하나가 수백 KB 다.
   const b = await rpc.call('eth_getBlockByNumber', [tag, false]);
-  if (!b) return null;
+  return b && blockDetail(b);
+}
 
+/** 노드가 준 블록 → 상세 응답 모양 */
+export function blockDetail(b) {
+  return { ...blockSummary(b), parentHash: b.parentHash, transactions: b.transactions };
+}
+
+/** 노드가 준 블록 → 목록 한 줄. db.js 의 listBlocks 와 같은 모양이다 */
+export function blockSummary(b) {
   return {
     number: dec(b.number),
     hash: b.hash,
-    parentHash: b.parentHash,
     timestamp: isoTime(b.timestamp),
+    txCount: b.transactions.length,
     miner: b.miner,
     gasUsed: dec(b.gasUsed),
     gasLimit: dec(b.gasLimit),
     baseFeePerGasWei: dec(b.baseFeePerGas),
-    txCount: b.transactions.length,
-    transactions: b.transactions,
   };
+}
+
+/** 번호로 블록 여러 개 (목록용). 노드가 모르는 번호는 뺀다 */
+export async function getBlockSummaries(rpc, numbers) {
+  if (numbers.length === 0) return [];
+  const blocks = await rpc.batch(numbers.map((n) => ({ method: 'eth_getBlockByNumber', params: ['0x' + BigInt(n).toString(16), false] })));
+  return blocks.filter(Boolean).map(blockSummary);
 }
 
 /**

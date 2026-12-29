@@ -46,6 +46,8 @@ const fakeStore = {
   tokenBalanceOf: (...a) => store.tokenBalanceOf(...a),
   listTokenTransfers: (...a) => store.listTokenTransfers(...a),
   archivedTransfers: (...a) => (store.archivedTransfers ?? (async () => []))(...a),
+  legacyTx: async () => null,
+  hasLegacyTxs: async () => false,
   addressTokenBalances: (...a) => store.addressTokenBalances(...a),
 };
 
@@ -337,7 +339,7 @@ test('GET /tokens/{a}/transfers?holder= → 그 주소의 전송 + 잔액, 형�
   store.listTokenTransfers = async (opts) => { asked = opts; return { items: [], nextCursor: null }; };
   store.tokenBalanceOf = async () => '42';
   const body = await (await get(`/api/v1/tokens/${TOKEN_ROW.address}/transfers?holder=${ADDR}&cursor=150-3`)).json();
-  assert.deepEqual(asked, { token: TOKEN_ROW.address, holder: ADDR, limit: 25, before: ['150', 3] });
+  assert.deepEqual(asked, { token: TOKEN_ROW.address, holder: ADDR, limit: 25, before: [1, '150', 3] });
   assert.equal(body.holderBalance, '42');
   assert.equal((await get(`/api/v1/tokens/${TOKEN_ROW.address}/transfers?holder=0x12`)).status, 400);
 });
@@ -461,7 +463,7 @@ test('GET /addresses/{a}/txs → DB 결과 + 커버리지, 쿼리 파라미터 �
 
   const res = await get(`/api/v1/addresses/${ADDR}/txs?limit=10&cursor=17-3`);
   assert.equal(res.status, 200);
-  assert.deepEqual(seen, { addr: ADDR, opts: { limit: 10, before: ['17', 3] } });
+  assert.deepEqual(seen, { addr: ADDR, opts: { limit: 10, before: [1, '17', 3] } });
   const body = await res.json();
   assert.equal(body.nextCursor, '16-0');
   assert.equal(body.coverage.toBlock, '20');
@@ -495,9 +497,9 @@ test('DB 가 죽으면 503 db_unavailable (RPC 장애와 구분된다)', async (
 
 test('GET /chain → 이름·단위 기본값: chainId 1 이면 Ethereum/ETH, 아니면 Chain <id>/ETH', async () => {
   node = { eth_chainId: () => '0x1' };
-  assert.deepEqual(await (await get('/api/v1/chain')).json(), { chainId: 1, name: 'Ethereum', symbol: 'ETH' });
+  assert.deepEqual(await (await get('/api/v1/chain')).json(), { chainId: 1, name: 'Ethereum', symbol: 'ETH', legacy: null });
   node = { eth_chainId: () => '0x1db1' };
-  assert.deepEqual(await (await get('/api/v1/chain')).json(), { chainId: 7601, name: 'Chain 7601', symbol: 'ETH' });
+  assert.deepEqual(await (await get('/api/v1/chain')).json(), { chainId: 7601, name: 'Chain 7601', symbol: 'ETH', legacy: null });
 });
 
 test('GET /chain → 설정(CHAIN_NAME, NATIVE_SYMBOL)이 있으면 그 값', async () => {
@@ -506,7 +508,7 @@ test('GET /chain → 설정(CHAIN_NAME, NATIVE_SYMBOL)이 있으면 그 값', as
   try {
     node = { eth_chainId: () => '0x1db1' };
     const body = await (await fetch(`http://127.0.0.1:${s2.address().port}/api/v1/chain`)).json();
-    assert.deepEqual(body, { chainId: 7601, name: 'Mustsem', symbol: 'MST' });
+    assert.deepEqual(body, { chainId: 7601, name: 'Mustsem', symbol: 'MST', legacy: null });
   } finally {
     s2.close();
   }
@@ -531,8 +533,9 @@ test('GET /blocks → 최신순 목록 + 다음 커서 + 보관 범위. limit �
   const coverage = { fromBlock: '1', toBlock: '9', fromTime: 'a', toTime: 'b' };
   store.listBlocks = async (opts) => { seen.push(opts); return { items: [{ number: '9' }], nextCursor: '9' }; };
   store.coverage = async () => coverage;
+  node = { eth_getBlockByNumber: () => null }; // DB 에 없는 8 ~ 0번은 노드에 묻는다. 0번까지 물어봤으므로 다음 페이지는 없다
 
-  assert.deepEqual(await (await get('/api/v1/blocks')).json(), { items: [{ number: '9' }], nextCursor: '9', coverage });
+  assert.deepEqual(await (await get('/api/v1/blocks')).json(), { items: [{ number: '9' }], nextCursor: null, coverage });
   assert.equal((await get('/api/v1/blocks?limit=25&cursor=345927')).status, 200);
   assert.deepEqual(seen, [{ limit: 10, before: undefined }, { limit: 25, before: 345927 }]);
 });

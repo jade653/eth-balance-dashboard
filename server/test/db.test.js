@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { createPool, createStore, migrate } from '../src/db.js';
 import { syncOnce, checkChain } from '../src/indexer.js';
 import { syncTokenOnce, TRANSFER_TOPIC } from '../src/tokens.js';
+import { parseCursor } from '../src/validate.js';
 
 const URL = process.env.TEST_DATABASE_URL;
 const skip = !URL && 'TEST_DATABASE_URL 없음';
@@ -22,7 +23,7 @@ let store;
 before(async () => {
   if (skip) return;
   pool = createPool(URL);
-  await pool.query('DROP TABLE IF EXISTS token_balances, token_transfers, tokens, txs, blocks, meta, schema_migrations');
+  await pool.query('DROP TABLE IF EXISTS token_balances, token_transfers, tokens, txs, blocks, legacy_txs, meta, schema_migrations');
   await migrate(pool, () => {});
   store = createStore(pool);
 });
@@ -69,7 +70,7 @@ const syncAll = async (rpc, opts) => {
 test('migrate 는 여러 번 돌려도 같다', { skip }, async () => {
   await migrate(pool, () => {});
   const { rows } = await pool.query('SELECT count(*)::int AS n FROM schema_migrations');
-  assert.equal(rows[0].n, 4); // 001_init, 002_explorer_columns, 003_meta, 004_tokens
+  assert.equal(rows[0].n, 5); // 001_init, 002_explorer_columns, 003_meta, 004_tokens, 005_legacy_chain
 });
 
 test('처음 켜면 보관 범위의 시작부터, 이후엔 이어서 쌓는다', { skip }, async () => {
@@ -109,7 +110,7 @@ test('주소별 목록: 보낸·받은·자기 자신, 최신순, 커서로 페�
   assert.equal(p1.items[1].valueWei, BIG);
   assert.equal(p1.nextCursor, '299-2');
 
-  const p2 = await store.listAddressTxs(A, { limit: 100, before: ['299', 2] });
+  const p2 = await store.listAddressTxs(A, { limit: 100, before: [1, '299', 2] });
   assert.equal(p2.items.length, 5 * 3 - 4); // 5블록 × A 관련 3건 - 앞 페이지 4건
   assert.equal(p2.nextCursor, null);
   assert.deepEqual(p2.items[0].blockNumber, '299');
@@ -396,7 +397,7 @@ test('토큰: 홀더 순위 페이지, 분포 요약, 주소별 전송(방향)·
   assert.equal(page1.items.length, 2);
   assert.ok(page1.nextCursor);
   const [b, l] = page1.nextCursor.split('-');
-  const page2 = await store.listTokenTransfers({ token: T3, limit: 2, before: [b, Number(l)] });
+  const page2 = await store.listTokenTransfers({ token: T3, limit: 2, before: [1, b, Number(l)] });
   assert.equal(page2.items.length, 2);
   assert.equal(page2.nextCursor, null);
 
@@ -427,4 +428,88 @@ test('archivedTransfers: tx 해시·블록 번호로 저장된 토큰 전송을 
   assert.deepEqual(await store.archivedTransfers({ txHash: h32('ab', 2) }), []);
   assert.deepEqual(await store.archivedTransfers({ blockNumber: '901' }), []);
   await store.resetAll();
+});
+
+/* ── 이전 체인 (005) ─────────────────────────────────────────────────────── */
+
+const OLD_TOKEN = '0x' + '77'.repeat(20);
+const oldTx = (n, over = {}) => ({
+  hash: h32('1d', n), blockNumber: String(n), txIndex: 0, from: A, to: B, valueWei: String(n), input: '0xa9059cbb00',
+  timestamp: new Date(1_600_000_000_000 + n * 1000), ...over,
+});
+const xfer = (blockNumber, logIndex, txHash, amount = '1') => (
+  { blockNumber: String(blockNumber), logIndex, txHash, txIndex: 0, from: ZERO, to: A, amount, timestamp: new Date(), method: null });
+
+test('이전 체인 tx: 여러 번 넣어도 같고, 24시간 삭제(prune)·되감기에도 남는다', { skip }, async () => {
+  await store.resetAll();
+  assert.equal(await store.hasLegacyTxs(), false);
+  const list = [oldTx(1000), oldTx(2000, { from: B, to: A }), oldTx(3000, { to: null }), oldTx(4000, { from: C, to: D })];
+  assert.deepEqual(await store.importLegacyTxs(list), { added: 4, marked: 0, total: 4 });
+  assert.deepEqual(await store.importLegacyTxs(list), { added: 0, marked: 0, total: 4 });
+  assert.equal(await store.hasLegacyTxs(), true);
+
+  await syncAll(chain({ head: 20, txsOf: () => [{ from: A, to: B, value: '0x1' }] }), { retentionBlocks: 5 });
+  await store.prune(0.5);
+  await store.deleteFrom(0);
+  const { items } = await store.listAddressTxs(A, { limit: 10 });
+  assert.deepEqual(items.map((t) => [t.blockNumber, t.direction, t.legacy, t.to, t.method]),
+    [['3000', 'out', true, null, '0xa9059cbb'], ['2000', 'in', true, A, '0xa9059cbb'], ['1000', 'out', true, B, '0xa9059cbb']]);
+
+  const one = await store.legacyTx(h32('1d', 2000).toUpperCase().replace('0X', '0x'));
+  assert.deepEqual([one.blockNumber, one.from, one.to, one.legacy], ['2000', B, A, true]);
+  assert.equal(await store.legacyTx(h32('1d', 5)), null);
+  assert.deepEqual((await store.listLegacyBlockTxs('4000', { limit: 5 })).items.map((t) => [t.from, t.legacy]), [[C, true]]);
+  assert.deepEqual((await store.listLegacyBlockTxs('4001', { limit: 5 })).items, []);
+});
+
+test('주소 목록: 현재 체인 → 이전 체인 순서로, 어떤 페이지 크기로 넘겨도 빠짐·겹침이 없다', { skip }, async () => {
+  // 앞 테스트의 이전 체인 tx 3건(1000·2000·3000번) + 현재 체인 5블록(16~20번). 번호는 이전 체인이 훨씬 크다
+  await syncAll(chain({ head: 20, txsOf: () => [{ from: A, to: B, value: '0x1' }] }), { retentionBlocks: 5 });
+  const want = ['20', '19', '18', '17', '16', 'L3000', 'L2000', 'L1000'];
+  for (const limit of [1, 2, 3, 4, 5, 6, 7, 8, 100]) {
+    const got = [];
+    let cursor = null;
+    do {
+      const p = await store.listAddressTxs(A, { limit, before: cursor ? parseCursor(cursor) : undefined });
+      got.push(...p.items.map((t) => (t.legacy ? 'L' : '') + t.blockNumber));
+      cursor = p.nextCursor;
+    } while (cursor);
+    assert.deepEqual(got, want, `limit ${limit}`);
+  }
+});
+
+test('토큰 전송: 이전 체인의 것을 표시하면 새 체인의 전송이 (번호가 작아도) 위로 온다. 잔액·건수는 그대로', { skip }, async () => {
+  await store.upsertToken({ address: OLD_TOKEN, name: 'Old', symbol: 'OLD', decimals: 0, startBlock: '1000' });
+  // 이전 체인의 전송 2건이 들어 있던 DB (era 가 생기기 전의 모습 = 전부 기본값 1)
+  await store.applyTokenTransfers(OLD_TOKEN, [xfer(1000, 0, h32('1d', 1000), '70'), xfer(2000, 3, h32('1d', 2000), '30')], '2000');
+  const before = [await store.getToken(OLD_TOKEN), await store.tokenBalanceOf(OLD_TOKEN, A)];
+  assert.deepEqual(await store.importLegacyTxs([oldTx(1000)]), { added: 0, marked: 2, total: 4 });
+  assert.deepEqual([await store.getToken(OLD_TOKEN), await store.tokenBalanceOf(OLD_TOKEN, A)], before);
+
+  // 새 체인의 전송. 둘째 것은 이전 체인의 (블록, 로그 순서)와 똑같은 자리다 — 빠지면 안 된다
+  await store.applyTokenTransfers(OLD_TOKEN, [xfer(50, 0, h32('2e', 50), '5'), xfer(1000, 0, h32('2e', 1000), '6')], '1000');
+  assert.deepEqual(await store.importLegacyTxs([]), { added: 0, marked: 0, total: 4 }); // 새 것은 표시되지 않는다
+  assert.equal(await store.tokenBalanceOf(OLD_TOKEN, A), '111');
+
+  const want = ['1000:6', '50:5', 'L2000:30', 'L1000:70'];
+  for (const q of [{ token: OLD_TOKEN }, { holder: A }, { token: OLD_TOKEN, holder: A }]) {
+    for (const limit of [1, 2, 3, 4]) {
+      const got = [];
+      let cursor = null;
+      do {
+        const p = await store.listTokenTransfers({ ...q, limit, before: cursor ? parseCursor(cursor) : undefined });
+        got.push(...p.items.map((x) => `${x.legacy ? 'L' : ''}${x.blockNumber}:${x.amount}`));
+        cursor = p.nextCursor;
+      } while (cursor);
+      assert.deepEqual(got, want, JSON.stringify({ q, limit }));
+    }
+  }
+});
+
+test('시각이 0 인 제네시스 블록은 목록에서 null', { skip }, async () => {
+  await store.resetAll();
+  await store.insertBlock({ number: '0x0', hash: h32('a', 0), parentHash: h32('0', 0), timestamp: '0x0', gasUsed: '0x0', gasLimit: '0x1', transactions: [] });
+  assert.equal((await store.listBlocks({ limit: 1 })).items[0].timestamp, null);
+  await store.resetAll();
+  await pool.query('TRUNCATE legacy_txs');
 });

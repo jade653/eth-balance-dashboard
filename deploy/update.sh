@@ -24,6 +24,21 @@ flock -n 9 || exit 0
 COMPOSE=(docker compose -f compose.yaml -f deploy/compose.prod.yaml)
 ts() { date '+%F %T'; }
 
+# 이미지를 받는다. 서버에 저장된 GHCR 로그인이 만료되면 공개 이미지도 denied 로 거절되므로,
+# 실패하면 로그인 없이(빈 설정 폴더로) 한 번 더 받는다. 저장된 로그인은 건드리지 않는다.
+pull_images() {
+  local log anon rc=0
+  log=$("${COMPOSE[@]}" pull --quiet 2>&1) && return 0
+  anon=$(mktemp -d)
+  log+=$'\n--- 로그인 없이 다시 시도\n'$(DOCKER_CONFIG="$anon" "${COMPOSE[@]}" pull --quiet 2>&1) || rc=$?
+  rm -rf "$anon"
+  if (( rc )); then
+    echo "[$(ts)] !! 이미지를 받지 못했다"
+    echo "$log"
+  fi
+  return "$rc"
+}
+
 # 1) 설정 파일(compose.yaml 등) 갱신. 서버에서 파일을 손으로 고쳤다면 여기서 멈춘다 (덮어쓰지 않음).
 old_rev=$(git rev-parse HEAD)
 git pull --ff-only --quiet
@@ -31,7 +46,7 @@ new_rev=$(git rev-parse HEAD)
 
 # 2) 새 이미지 받기. 이미 같은 것이면 아무것도 안 받는다.
 images_before=$("${COMPOSE[@]}" images -q 2>/dev/null | sort | tr '\n' ' ')
-"${COMPOSE[@]}" pull --quiet
+pull_images
 # 3) 바뀐 컨테이너만 새로 만든다. 그대로인 것은 건드리지 않는다.
 # 출력은 모아 두었다가 실제로 바뀐 경우나 실패한 경우에만 보여준다.
 if ! up_log=$("${COMPOSE[@]}" up -d --no-build --remove-orphans 2>&1); then

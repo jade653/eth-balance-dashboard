@@ -1,157 +1,215 @@
-# 서버 배포 (CD)
+# 서버 배포
 
-## 구조: pull 방식
+`main` 에 머지하고 CI 를 통과하면 **10분 안에 서버에 자동으로 배포된다.** 손으로 할 일은 `.env` 를 바꿀 때뿐이다.
 
-```
- 개발자 push ─▶ GitHub Actions ─▶ test ─▶ docker smoke ─▶ release: 이미지를 GHCR 에 올림
-                                                                      │
-                                                                      ▼
- 서버 cron (5분마다) ── deploy/update.sh ── 새 이미지 있나? ──▶ pull ─▶ 교체 ─▶ smoke test
-```
+| 하려는 일 | 볼 곳 |
+|---|---|
+| 이전 체인(geth)의 블록을 보이게 하기 | [이전 체인 조회 켜기](#이전-체인-조회-켜기) |
+| 로그 보기, 되돌리기, 백업 | [평소 운영](#평소-운영) |
+| 뭔가 안 될 때 | [문제 해결](#문제-해결) |
+| 새 서버에 설치하기 | [처음 설치](#처음-설치) |
+| 연결할 체인을 바꾸기 | [다른 체인으로 바꾸기](#다른-체인으로-바꾸기) |
 
-- **GitHub 은 서버를 모른다.** 서버 주소·SSH 키·비밀번호를 GitHub(코드든 Secrets 든)에 넣지 않는다.
-  서버가 공개 이미지 저장소(GHCR)를 보러 간다.
-- **바뀐 쪽만 배포된다.** `client/` 만 고치면 web(nginx+화면) 이미지만, `server/` 만 고치면
-  api 이미지만 새로 올라가고, 서버에서도 그 컨테이너만 교체된다. 문서·설정만 바꾼 push 는 이미지 배포가 없다.
-- **테스트를 통과한 것만 배포된다.** 이미지는 CI 가 전부 통과해야 올라가므로, main 에 깨진 코드가
-  들어가도 서버에는 마지막 정상 버전이 그대로 남는다.
-- 서버별 값(DB 비밀번호, RPC 키, 포트, 도메인)은 전부 **서버의 `.env` 와 서버의 nginx 설정**에만 있다.
+## 준비: 짧은 명령 만들기
 
-## 최초 1회 설정
-
-아래의 `<…>` 는 서버에 맞게 바꾼다. 이 값들은 저장소에 적지 않는다.
-
-### 0. 확인
+아래의 모든 명령은 서버의 배포 폴더에서 실행한다. 터미널을 새로 열 때마다 이것부터 붙여 넣는다.
 
 ```bash
-docker compose version          # v2 여야 한다 ("docker compose", 하이픈 없음)
-docker ps                       # sudo 없이 되면 일반 계정 cron 으로, 안 되면 아래 4 를 root crontab 으로
-ss -ltn | grep ':8080 '         # 비어 있어야 한다 (쓰고 있으면 .env 의 WEB_PORT 를 다른 값으로)
+cd <배포 폴더>
+dc() { docker compose -f compose.yaml -f deploy/compose.prod.yaml "$@"; }
+PORT=$(grep -s '^WEB_PORT=' .env | tail -1 | cut -d= -f2); PORT=${PORT:-8080}
 ```
 
-### 1. 저장소 받기
+## 이전 체인 조회 켜기
 
-```bash
-git clone https://github.com/jade653/eth-balance-dashboard.git <배포 디렉터리>
-cd <배포 디렉터리>
+노드를 바꾸기 전 체인(geth · Clique)의 블록과 트랜잭션을 보여준다. 켜기 전에도 나머지 화면은 정상이다.
+
+**머지하기 전에 1, 2번을 해 두면 머지만으로 켜진다.** 예전 버전은 이 설정을 읽지 않으므로 미리 넣어도 달라지는 것이 없다.
+
+> 이 기능이 든 버전은 처음 뜰 때 DB 구조를 자동으로 바꾼다(`005_legacy_chain.sql`). 잔액과 전송 기록은 그대로다.
+
+### 1. 이전 체인 데이터의 사본 준비
+
+폴더 하나에 두 가지가 들어 있어야 한다.
+
+```
+<이전 체인 사본>/
+├── geth/chaindata/           이전 체인의 블록
+└── mst-7601-history.json     이전 체인의 tx 목록
 ```
 
-### 2. `.env` 만들기 (커밋되지 않는다)
+**원본이 아니라 사본을 쓴다.** 켜질 때 geth 가 파일을 정리하고, 한 폴더는 geth 하나만 열 수 있다.
+
+### 2. `.env` 에 추가 (한 번만)
+
+첫 줄의 경로만 바꿔서 통째로 붙여 넣는다. 폴더에 빠진 것이 있으면 `.env` 를 건드리지 않고 멈춘다.
 
 ```bash
-mkdir -p <데이터 디렉터리>/pgdata
-cat > .env <<EOF
+OLD=/절대/경로/이전-체인-사본
+
+if grep -q '^LEGACY_RPC_URL=' .env; then echo "이미 추가돼 있다"
+elif [ ! -d "$OLD/geth/chaindata" ] || [ ! -f "$OLD/mst-7601-history.json" ]; then echo "폴더를 확인할 것: $OLD"
+else cat >> .env <<END
+
+COMPOSE_PROFILES=legacy
+LEGACY_RPC_URL=http://legacy-geth:8545
+LEGACY_HEAD_HASH=0x7c56937d9c445568b2cf1c89634cb2f5f65f954871dd3de15b7c7b7438f24408
+LEGACY_DATA_DIR=$OLD
+LEGACY_HISTORY_FILE=$OLD/mst-7601-history.json
+LEGACY_USER=$(stat -c %u:%g "$OLD/geth/chaindata")
+END
+echo "추가했다"; fi
+```
+
+### 3. 머지
+
+CI 가 끝나면 10분 안에 배포되고 함께 켜진다. 이미 새 버전이 떠 있다면 `dc up -d` 를 실행한다.
+
+### 4. 확인
+
+```bash
+curl -s 127.0.0.1:$PORT/api/v1/chain         # "lastBlock":15678290 이 나오면 연결됐다
+dc logs worker | grep legacy                 # "이전 체인의 tx 371건" 이 나오면 tx 목록도 들어갔다
+```
+
+### 끄기
+
+`.env` 에서 `COMPOSE_PROFILES` 줄과 `LEGACY_` 로 시작하는 줄을 지우고 실행한다. DB 에 넣은 tx 목록은 남는다.
+
+```bash
+dc --profile legacy stop legacy-geth
+dc up -d
+```
+
+## 평소 운영
+
+| 하고 싶은 것 | 명령 |
+|---|---|
+| 지금 바로 배포 | `./deploy/update.sh` (새 버전이 없으면 아무 말 없이 끝난다) |
+| 상태 보기 | `dc ps` |
+| 로그 보기 | `dc logs -f --tail 100 worker` (`web` · `api` · `db` · `legacy-geth` 도 같다) |
+| 배포 기록 | `tail -20 deploy.log` |
+| 인덱서 지연 | `curl -s 127.0.0.1:$PORT/api/v1/health` 의 `indexer.lag`. 0~2 면 정상 |
+| `.env` 를 바꾼 뒤 적용 | `dc up -d` |
+| DB 백업 | `dc exec -T db pg_dump -U explorer explorer > backup-$(date +%F).sql` |
+
+**이전 버전으로 되돌리기**: `.env` 에 되돌릴 쪽만 적고 `./deploy/update.sh` 를 실행한다. 다시 최신으로 가려면 그 줄을 지우고 한 번 더 실행한다.
+
+```bash
+API_TAG=sha-xxxxxxx     # 서버(api · worker)
+WEB_TAG=sha-xxxxxxx     # 화면(web)
+```
+
+태그는 GitHub 저장소의 Packages 에서 고른다. 바뀐 쪽만 이미지가 올라가므로 두 태그가 서로 다를 수 있다.
+
+## 문제 해결
+
+| 증상 | 확인할 것 |
+|---|---|
+| 머지했는데 새 버전이 안 보인다 | GitHub Actions 가 통과했는지 본 뒤 `./deploy/update.sh` 를 직접 실행한다. `이미지를 받지 못했다` 가 나오면 그 아래의 이유를, `git pull` 에서 멈추면 서버에서 손으로 고친 파일이 있는지(`git status`) 본다 |
+| `이전 체인` 버튼이 없다 | `/api/v1/chain` 에 `legacy` 가 아예 없으면 아직 예전 버전이다. `null` 이면 `.env` 에 `LEGACY_RPC_URL` 이 없거나 `dc up -d` 를 안 한 것이다 |
+| "이전 체인 노드에 연결할 수 없습니다" | `dc ps -a legacy-geth` 와 `dc logs --tail 50 legacy-geth`. 다른 geth 가 같은 폴더를 열고 있거나 폴더 권한이 다르면 뜨지 않는다. `LEGACY_HEAD_HASH` 가 데이터와 달라도 이렇게 나온다 |
+| 주소 화면에 이전 체인의 tx 가 없다 | `dc logs worker \| grep legacy`. 파일을 고친 뒤 `dc restart worker` |
+| 배포 중 몇 초 끊긴다 | 정상이다. api 3개가 함께 교체되는 동안 `/api` 가 502 를 낼 수 있다 |
+
+## 처음 설치
+
+**1. 확인.** `docker compose version` 이 v2 여야 하고, `docker ps` 가 sudo 없이 돼야 한다 (안 되면 4번을 root 의 crontab 에 넣는다).
+
+**2. 받고 `.env` 만들기.** `.env` 는 커밋되지 않는다. `<…>` 는 서버에 맞게 바꾼다.
+
+```bash
+git clone https://github.com/jade653/eth-balance-dashboard.git <배포 폴더>
+cd <배포 폴더>
+mkdir -p <데이터 폴더>/pgdata
+cat > .env <<END
 POSTGRES_PASSWORD=$(openssl rand -hex 16)
-RPC_HTTP_URL=https://ethereum-rpc.publicnode.com
-RETENTION_HOURS=24
-# 홀더를 추적할 토큰. 자체 체인이면 비워 둬도 worker 가 체인의 ERC-20 을 스스로 찾는다.
-# 이더리움 메인넷·테스트넷 같은 공개 체인에서는 자동 인식이 꺼지므로 여기에 적는다: 0x토큰주소@배포블록
-TOKENS=
+RPC_HTTP_URL=<MST 노드의 RPC 주소>
+CHAIN_NAME=Mustsem
+NATIVE_SYMBOL=MST
 WEB_PORT=8080
-PGDATA_DIR=<데이터 디렉터리>/pgdata
-EOF
+PGDATA_DIR=<데이터 폴더>/pgdata
+END
 chmod 600 .env
 ```
 
-`PGDATA_DIR` 를 빼면 DB 는 Docker 볼륨(서버 디스크의 `/var/lib/docker`)에 저장된다.
-서버 디스크 대신 별도 저장소(NAS 등)에 두려면 지정한다. **절대경로**여야 한다.
+- `RPC_HTTP_URL` 을 비우면 MST 가 아니라 **이더리움 메인넷**에 붙는다.
+- `PGDATA_DIR` 는 절대경로로 적는다. 빼면 서버 디스크의 Docker 볼륨에 저장된다.
+- 나머지 설정은 [README 의 설정 표](../README.md#docker-로-실행-배포와-같은-모양)에 있다.
 
-> **NAS(네트워크 파일시스템)에 DB 를 둘 때 — 먼저 시험해 볼 것.**
-> Postgres 는 파일 잠금·fsync·소유권 변경(chown)에 민감하다. NFS 는 대체로 되지만
-> SMB/CIFS 는 권한 문제로 아예 안 뜨는 경우가 많다. 2분이면 확인된다:
->
-> ```bash
-> findmnt -T <데이터 디렉터리>          # FSTYPE 확인 (nfs / nfs4 / cifs …)
-> mkdir -p <데이터 디렉터리>/pgtest
-> docker run -d --name pg-nas-test -e POSTGRES_PASSWORD=t \
->   -v <데이터 디렉터리>/pgtest:/var/lib/postgresql/data postgres:17-alpine
-> sleep 20; docker logs pg-nas-test 2>&1 | tail -5; docker exec pg-nas-test pg_isready
-> docker rm -f pg-nas-test
-> ```
->
-> 마지막 줄이 `accepting connections` 면 사용 가능. 시험 폴더(`pgtest`)는 지운다
-> (컨테이너가 다른 소유자로 만들었으면 `docker run --rm -v <데이터 디렉터리>:/d alpine rm -rf /d/pgtest`).
-
-### 3. 첫 배포
+**3. 첫 배포.** worker 가 최근 24시간치를 채우는 동안에도 블록과 tx 는 조회된다.
 
 ```bash
 ./deploy/update.sh
-docker compose -f compose.yaml -f deploy/compose.prod.yaml logs -f worker   # 백필 진행 (Ctrl+C 로 나가도 계속 돈다)
 ```
 
-worker 가 최근 24시간치를 채우는 데 수십 분 걸린다. 그동안에도 tx·블록 단건 조회는 된다.
+**4. 자동 배포 등록.** `crontab -e` 로 한 줄을 넣는다.
 
-### 4. 자동 갱신 등록
-
-```bash
-crontab -e
-# 한 줄 추가:
-*/5 * * * * <배포 디렉터리>/deploy/update.sh >> <배포 디렉터리>/deploy.log 2>&1
+```
+*/5 * * * * <배포 폴더>/deploy/update.sh >> <배포 폴더>/deploy.log 2>&1
 ```
 
-바뀐 게 없으면 로그에 아무것도 남지 않는다. 배포가 일어나면 `배포: git abc1234 → def5678` 과
-smoke test 결과가 남는다.
+**5. 도메인 연결.** 서비스는 서버 안(127.0.0.1)에만 열린다. 서버의 nginx(443)에서 `proxy_pass http://127.0.0.1:<WEB_PORT>;` 로 넘긴 뒤 `sudo nginx -t && sudo systemctl reload nginx` 를 실행한다.
 
-### 5. 도메인을 새 서비스로 넘기기
+<details>
+<summary>DB 를 NAS 에 둘 때: 먼저 시험해 보기</summary>
 
-기존 도메인은 서버의 nginx(443)가 받아 legacy 앱(127.0.0.1:8787)으로 넘기고 있다
-(`legacy/set-domain.sh` 가 만든 설정). 그 목적지만 바꾼다.
+Postgres 는 파일 잠금과 소유권 변경에 민감하다. NFS 는 대체로 되지만 SMB/CIFS 는 안 뜨는 경우가 많다.
 
 ```bash
-sudo grep -n proxy_pass /etc/nginx/sites-available/eth-dashboard     # 지금: 127.0.0.1:8787
-sudo sed -i 's#proxy_pass http://127.0.0.1:8787;#proxy_pass http://127.0.0.1:8080;#' /etc/nginx/sites-available/eth-dashboard
+findmnt -T <데이터 폴더>              # FSTYPE 확인 (nfs / nfs4 / cifs …)
+mkdir -p <데이터 폴더>/pgtest
+docker run -d --name pg-nas-test -e POSTGRES_PASSWORD=t \
+  -v <데이터 폴더>/pgtest:/var/lib/postgresql/data postgres:17-alpine
+sleep 20; docker exec pg-nas-test pg_isready      # "accepting connections" 면 쓸 수 있다
+docker rm -f pg-nas-test
+docker run --rm -v <데이터 폴더>:/d alpine rm -rf /d/pgtest
+```
+
+</details>
+
+<details>
+<summary>예전 잔액 대시보드(legacy/)가 돌고 있던 서버라면</summary>
+
+도메인을 새 서비스로 넘기고, 며칠 문제없으면 예전 앱을 끈다. 되돌리려면 `proxy_pass` 의 포트를 8787 로 바꾼다.
+
+```bash
+sudo grep -n proxy_pass /etc/nginx/sites-available/eth-dashboard     # 127.0.0.1:8787 → <WEB_PORT> 로 바꾼다
 sudo nginx -t && sudo systemctl reload nginx
+
+sudo systemctl disable --now eth-dashboard     # 며칠 뒤: 예전 앱 끄기
+crontab -e                                     # notify.js 줄 삭제 (남겨 두면 장애 메일이 계속 온다)
 ```
 
-브라우저로 `https://<도메인>` 확인. **되돌리기**는 같은 명령에서 8080 과 8787 을 바꿔 다시 실행 —
-legacy 앱은 아직 켜져 있으므로 즉시 돌아간다.
-
-```
-[브라우저] ─https─▶ [서버 nginx :443, TLS] ─▶ [compose web :8080] ─▶ api × 3 …
-                     (기존 그대로)              (새 서비스)
-```
-
-### 6. 며칠 문제없으면 legacy 정리
-
-```bash
-sudo systemctl disable --now eth-dashboard     # legacy 앱 중지
-crontab -e                                     # legacy/notify.js 줄 삭제 (옛 /api/health 를 보므로 계속 장애 메일을 보낸다)
-```
+</details>
 
 ## 다른 체인으로 바꾸기
 
-RPC 주소만 바꾸면 **DB 에 이전 체인의 데이터가 남아** 인덱서가 새 체인의 블록을 이어 쌓지 못한다.
-worker 는 시작할 때 DB 의 체인(chainId)과 RPC 의 체인을 비교하고, 다르면 멈춘 채 안내를 남긴다.
+DB 에는 한 체인의 기록만 쌓는다. worker 는 시작할 때 DB 와 노드가 같은 체인인지 비교하고, 다르면 멈춘 채 로그에 안내를 남긴다.
 
 ```bash
-# 1) .env 수정
-RPC_HTTP_URL=<새 RPC 주소>
-CHAIN_NAME=<화면에 보일 체인 이름>        # 비우면 chainId 1 → Ethereum, 그 외 → "Chain <id>"
-NATIVE_SYMBOL=<잔액 단위>                 # 비우면 ETH
-RESET_ON_CHAIN_CHANGE=1                   # 이번 한 번만: 이전 체인 데이터를 지우고 새로 쌓는다
-
-# 2) 적용 (.env 만 바뀐 경우 update.sh 는 조용히 끝나므로 직접)
-docker compose -f compose.yaml -f deploy/compose.prod.yaml up -d
-docker compose -f compose.yaml -f deploy/compose.prod.yaml logs -f worker   # "체인이 바뀌었다 … DB 를 비운다"
-
-# 3) 확인 후 RESET_ON_CHAIN_CHANGE 줄을 지운다 (남겨 두면 실수로 RPC 를 바꿨을 때도 DB 가 지워진다)
+# .env
+RPC_HTTP_URL=<새 노드의 RPC 주소>
+CHAIN_NAME=<화면에 보일 이름>
+NATIVE_SYMBOL=<잔액 단위>
+RESET_ON_CHAIN_CHANGE=1        # DB 를 비우고 새로 쌓는다. 끝나면 이 줄을 꼭 지운다
 ```
 
-블록 간격은 worker 가 체인에서 직접 잰다 (`블록 간격 N초 (최근 1000블록 측정)` 로그).
-보관 기간(`RETENTION_HOURS`)은 시간 기준이라 체인의 블록 속도와 상관없이 그 시간만큼 보관한다.
-보관 기간을 나중에 늘려도 **과거로 거슬러 채우지는 않는다** — 늘린 시점부터 더 오래 남을 뿐이다.
+`dc up -d` 로 적용하고 `dc logs -f worker` 로 확인한다.
 
-## 운영
+**이전 체인의 기록이 들어 있는 DB 는 `RESET_ON_CHAIN_CHANGE=1` 이어도 지우지 않고 멈춘다.** 지운 토큰 기록은 다시 만들 수 없기 때문이다.
 
-| 하고 싶은 것 | 방법 |
-|---|---|
-| 지금 바로 배포 | `./deploy/update.sh` |
-| 이전 버전으로 되돌리기 | 백엔드 `API_TAG=sha-xxxxxxx`, 프론트 `WEB_TAG=sha-xxxxxxx` 를 `.env` 에 (따로따로) → `./deploy/update.sh`. sha 는 그 이미지가 실제로 올라간 커밋이어야 한다 — GitHub 저장소의 Packages 에서 태그 목록 확인 |
-| 되돌린 걸 풀기 | `.env` 에서 그 줄 삭제 → `./deploy/update.sh` |
-| 로그 | `docker compose -f compose.yaml -f deploy/compose.prod.yaml logs -f <web\|api\|worker\|db>` |
-| 인덱서 상태 | `curl -s 127.0.0.1:8080/api/v1/health` 의 `indexer.lag` (0~2 면 정상) |
-| 컨테이너 로그 | 서비스당 최대 30MB (10MB × 3, compose.yaml 의 `x-logging`) — 넘으면 오래된 것부터 지워진다 |
-| DB 백업 | `docker compose -f compose.yaml -f deploy/compose.prod.yaml exec db pg_dump -U explorer explorer > backup.sql` |
+## 동작 방식
 
-> **배포 중 짧은 끊김:** `up -d` 는 바뀐 컨테이너를 내렸다 올린다. api 3개가 동시에 교체되는
-> 몇 초 동안 `/api` 가 502 를 낼 수 있다. 무중단 배포(하나씩 교체)는 다음 실습 거리다.
+```
+머지 ─▶ GitHub Actions: 테스트 ─▶ 이미지를 GHCR 에 올림
+                                        ▲
+서버 cron (5분마다) ─▶ deploy/update.sh ─┘ 새 이미지가 있으면 받아서 교체 ─▶ 점검(smoke test)
+```
+
+- **GitHub 은 서버를 모른다.** 서버가 GitHub 을 보러 간다. 서버 주소·비밀번호·RPC 키는 서버의 `.env` 에만 있다.
+- **이미지는 공개라 로그인이 필요 없다.** 서버에 저장된 GHCR 로그인이 만료돼 거절되면 로그인 없이 다시 받는다.
+- **테스트를 통과한 것만 배포된다.** `main` 에 깨진 코드가 들어가도 서버에는 마지막 정상 버전이 남는다.
+- **바뀐 쪽만 교체된다.** `client/` 만 고치면 web, `server/` 만 고치면 api 와 worker. 문서만 고치면 아무것도 교체되지 않는다.
+- 컨테이너 로그는 서비스마다 최대 30MB 만 남는다.
+- 보관 기간(`RETENTION_HOURS`)을 늘려도 과거를 거슬러 채우지는 않는다. 늘린 때부터 더 오래 남는다.

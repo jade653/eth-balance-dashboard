@@ -18,6 +18,9 @@
   --bad-bg: rgba(220, 53, 69, .1);
   --warn: #cc9a06;
   --warn-bg: rgba(204, 154, 6, .12);
+  --legacy: #4a6078; /* 이전 체인. 성공·실패·대기·링크에 쓰지 않는 색 */
+  --legacy-fg: #4a6078;
+  --legacy-bg: rgba(74, 96, 120, .13);
   --in: #00a186;
   --out: #cc9a06;
   --radius: 12px;
@@ -45,6 +48,7 @@
     --hero: #1a2238;
     --chip: #262626;
     --brand-mark: var(--link);
+    --legacy-fg: #a9bdd3;
     --card-shadow: none;
 }
 @media (prefers-color-scheme: dark) {
@@ -60,6 +64,7 @@
     --hero: #1a2238;
     --chip: #262626;
     --brand-mark: var(--link);
+    --legacy-fg: #a9bdd3;
     --card-shadow: none;
   }
 }
@@ -311,3 +316,20 @@ td.num, th.num { text-align: right; }
   .filter-card { grid-template-columns: 1fr; }
   .nav { gap: .9rem; }
 }
+
+/* 블록 목록에서 이전 체인의 블록이 올 자리 (그 노드에 연결할 수 없을 때) */
+.legacy-notice { padding: 1.25rem 0; text-align: center; }
+
+/* 이전 체인(노드 교체 전): 바탕은 그대로 두고 "이전 체인" 표시에만 색을 쓴다 */
+.badge.legacy { color: var(--legacy-fg); background: var(--legacy-bg); border-color: rgba(74,96,120,.4); }
+.legacy-banner { margin: 0 0 1rem; font-size: .9rem; color: var(--muted); }
+.legacy-banner strong { color: var(--legacy-fg); }
+/* 상세 화면에는 줄마다 붙는 표시가 없어서 안내를 조금 더 눈에 띄게 한다 */
+.legacy-banner.strong { padding: .7rem 1rem; border-left: 4px solid var(--legacy); border-radius: 6px; background: var(--legacy-bg); color: var(--fg); }
+.chain-border td { padding: .5rem; text-align: center; font-size: .8rem; font-weight: 600; color: var(--legacy-fg); }
+.chain-switch { display: inline-flex; margin-left: auto; padding: 3px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--chip); font-size: .85rem; font-weight: 600; }
+.chain-switch > * { padding: .3rem .8rem; border-radius: 6px; color: var(--muted); }
+.chain-switch a:hover { color: var(--fg); text-decoration: none; }
+.chain-switch .on { background: var(--link); color: #fff; }
+.chain-switch.legacy .on { background: var(--legacy); }
+.chain-switch .off { opacity: .5; cursor: not-allowed; }

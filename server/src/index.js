@@ -7,6 +7,7 @@ import os from 'node:os';
 import { createApp } from './app.js';
 import { RpcClient } from './rpc.js';
 import { createPool, createStore } from './db.js';
+import { createLegacy } from './legacy.js';
 
 const PORT = Number(process.env.PORT ?? 8787);
 // 컨테이너 안에서는 0.0.0.0 이어야 밖(nginx 컨테이너)에서 닿는다. 로컬 기본은 127.0.0.1.
@@ -33,7 +34,13 @@ const chain = {
   symbol: process.env.NATIVE_SYMBOL || undefined,
 };
 
-const app = createApp({ rpc, store, chain });
+// 이전 체인 조회 (선택). 비우면 꺼진다. 덤이므로 짧게만 기다린다 — RpcClient 가 한 번 더 시도하므로 최대 두 배
+const legacy = process.env.LEGACY_RPC_URL
+  ? createLegacy(new RpcClient(process.env.LEGACY_RPC_URL, { timeoutMs: 1_500 }), { headHash: process.env.LEGACY_HEAD_HASH || null })
+  : null;
+legacy?.peekHead(); // 미리 확인해 두면 첫 화면부터 두 체인을 이어 보여준다
+
+const app = createApp({ rpc, store, chain, legacy });
 
 // 컨테이너 안에서 hostname 은 컨테이너 ID 다. 응답마다 붙여 두면
 // nginx 가 요청을 여러 인스턴스에 나눠 주는 모습을 헤더로 직접 볼 수 있다.
